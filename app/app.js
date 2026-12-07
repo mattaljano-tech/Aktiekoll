@@ -56,7 +56,13 @@
   const indexSeries = async () => isDemo() ? Analys.demoSeries(99, 0.0004) : chart('^OMX').catch(() => null);
 
   /* ---------- Navigering ---------- */
+  const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   function show(v) {
+    const cur = (document.querySelector('.view:not([hidden])') || {}).id;
+    if (document.startViewTransition && !calm() && cur && cur !== 'v-' + v) { document.startViewTransition(() => showNow(v)); return; }
+    showNow(v);
+  }
+  function showNow(v) {
     document.querySelectorAll('.view').forEach(s => s.hidden = s.id !== 'v-' + v);
     document.querySelectorAll('.tabs button').forEach(b => { if (b.dataset.v === v) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
     if (v === 'idag') renderIdag();
@@ -148,8 +154,11 @@
         <div class="actions"><button id="watchBtn">${inWatch ? 'Sluta bevaka' : 'Bevaka'}</button><button class="pri" id="journalBtn">Jag har köpt</button></div>
       </div>
 
-      <div class="card"><h3>Senaste året</h3><div class="fig"><svg id="pchart" role="img" aria-label="Kursgraf med glidande medelvärden och planens nivåer"></svg></div>
-        <div class="legend"><span style="--c:var(--ink)">Kurs</span><span style="--c:var(--brandt)">Snitt 50 dagar</span><span style="--c:var(--amb)">Snitt 200 dagar</span><span style="--c:var(--up)">Mål</span><span style="--c:var(--dn)">Stop loss</span></div></div>
+      <div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px"><h3 style="margin:0">Grafen</h3><div class="btv" id="crange" style="margin:0;flex:0 1 220px"><button aria-pressed="false" data-r="63">3 mån</button><button aria-pressed="false" data-r="126">6 mån</button><button aria-pressed="true" data-r="252">1 år</button></div></div>
+        <div class="fig" id="pfig"><svg id="pchart" role="img" aria-label="Kursgraf med glidande medelvärden och planens nivåer"></svg><div class="dragzone" id="dragzone" aria-hidden="true"></div><div class="xinfo" id="xinfo" hidden></div></div>
+        <div class="legend"><span style="--c:var(--ink)">Kurs</span><span style="--c:var(--brandt)">Snitt 50 dagar</span><span style="--c:var(--amb)">Snitt 200 dagar</span><span style="--c:var(--up)">Mål</span><span style="--c:var(--dn)">Stop loss</span></div>
+        <p class="small mut" style="margin:10px 0 6px">Dra i <b style="color:var(--dn)">Stop</b> och <b style="color:var(--up)">Mål</b> till höger i grafen för att testa din egen plan. Tryck på kurvan för att se kursen en viss dag.</p>
+        <div class="liveplan" id="livePlan"></div></div>
 
       ${sum('Kontrollistan', `${okN} av ${a.checks.length}`, L !== 'gron', `<ul class="checks">${a.checks.map(c => `<li>${c.ok ? ICON_OK : ICON_NO}<div>${PLAIN[c.id] || c.text}<small>${esc(c.text)}: ${esc(String(c.val).replace(/(\d)\.(\d)/g, '$1,$2'))}</small></div></li>`).join('')}</ul>`)}
 
@@ -194,7 +203,7 @@
         ${FUND.map((t, i) => `<label><input type="checkbox" data-f="${i}" ${fundChecks.includes(i) ? 'checked' : ''}><span>${t}</span></label>`).join('')}
         <p class="small" id="fundMsg" style="margin:6px 0 0"></p></div></details>`;
 
-    drawChart();
+    cs = null; drawChart(); bindChart(); renderLivePlan();
     renderBacktest('alla');
     $('btBox').addEventListener('toggle', () => { const b = $('btv').querySelector('[aria-pressed=true]'); renderBacktest(b ? b.dataset.v : 'alla'); });
     $('btv').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; $('btv').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); renderBacktest(b.dataset.v); });
@@ -226,37 +235,105 @@
     });
     $('journalBtn').addEventListener('click', () => {
       const f = $('buyForm'); f.reset();
-      f.entry.value = a.price.toFixed(2); f.shares.value = Math.max(1, a.position.shares); f.stop.value = a.stop.toFixed(2);
+      const myStop = cs && cs.sym === symbol ? cs.stop : a.stop, myP = planFor(myStop, cs && cs.sym === symbol ? cs.target : a.target);
+      f.entry.value = a.price.toFixed(2); f.shares.value = Math.max(1, myP.shares); f.stop.value = myStop.toFixed(2);
       $('buyInfo').textContent = `${name}: förslag ${a.position.shares} st för ${nf(a.price)}, stop loss ${nf(a.stop)}.`;
       $('buyDlg').showModal();
     });
   }
 
+  /* ---------- Interaktiv graf: dra stop och mål, tryck för kurs per dag ---------- */
+  let cs = null; // { range, stop, target, cross }
+  function planFor(stop, target) {
+    const a = current.a, fx = current.fx || 1, price = a.price, R = price - stop;
+    const riskKr = settings.cash * settings.riskPct / 100 * (a.verdict.half ? 0.5 : 1);
+    let shares = R > 0 ? Math.floor(riskKr / (R * fx)) : 0;
+    const cap = Math.floor(settings.cash * 0.15 / (price * fx));
+    if (shares > cap) shares = cap;
+    if (settings.cash < 5000) shares = Math.max(shares, Math.floor(settings.cash / (price * fx)));
+    return { R, shares, loss: shares * R * fx, gain: shares * (target - price) * fx, rr: R > 0 ? (target - price) / R : 0, stopPct: stop / price - 1, tgtPct: target / price - 1 };
+  }
+  function renderLivePlan() {
+    if (!current || !cs || !$('livePlan')) return;
+    const a = current.a, p = planFor(cs.stop, cs.target), changed = Math.abs(cs.stop - a.stop) > 1e-6 || Math.abs(cs.target - a.target) > 1e-6;
+    const rrCls = p.rr >= 2 ? 'up' : p.rr >= 1.5 ? '' : 'dn';
+    $('livePlan').innerHTML = `<div class="plan">
+      <div class="pl stop"><span>Stop loss</span><b class="num">${nf(cs.stop)}</b><small>${pct(p.stopPct)}, max förlust ${kr(p.loss)}</small></div>
+      <div class="pl tgt"><span>Mål</span><b class="num">${nf(cs.target)}</b><small>${pct(p.tgtPct)}, vinst ca ${kr(p.gain)}</small></div>
+      <div class="pl"><span>Risk mot vinst</span><b class="num ${rrCls}">1 : ${nf(p.rr, 1)}</b><small>${p.rr >= 2 ? 'Bra, minst 1:2' : 'Under 1:2, vinsten är för liten mot risken'}</small></div>
+      <div class="pl"><span>Antal aktier</span><b class="num">${p.shares} st</b><small>${kr(p.shares * a.price * (current.fx || 1))}</small></div></div>
+      ${changed ? `<div class="actions" style="margin-top:10px"><button id="lpReset">Återställ appens förslag</button><button class="pri" id="lpUse">Använd min plan</button></div>` : ''}`;
+    if (changed) {
+      $('lpReset').addEventListener('click', () => { cs.stop = a.stop; cs.target = a.target; buzz(); drawChart(); renderLivePlan(); });
+      $('lpUse').addEventListener('click', () => { buzz(); $('journalBtn').click(); });
+    }
+  }
   function drawChart() {
     const s = $('pchart'); if (!s || !current) return;
     const W = s.clientWidth, H = s.clientHeight; if (!W) return;
-    const a = current.a, S = a.series, n = S.c.length;
-    const vals = [...S.c, a.stop, a.target, ...S.m200.filter(x => x != null), ...S.m50.filter(x => x != null)];
+    const a = current.a, S = a.series;
+    if (!cs || cs.sym !== current.symbol) cs = { sym: current.symbol, range: 252, stop: a.stop, target: a.target, cross: null };
+    const N = S.c.length, st = Math.max(0, N - cs.range), C = S.c.slice(st), M50 = S.m50.slice(st), M200 = S.m200.slice(st), T = S.t.slice(st), n = C.length;
+    const vals = [...C, cs.stop, cs.target, ...M200.filter(x => x != null), ...M50.filter(x => x != null)];
     const lo = Math.min(...vals) * 0.98, hi = Math.max(...vals) * 1.02;
-    const pl = 4, pr = W < 420 ? 46 : 58, pt = 8, pb = 22;
+    const pl = 4, pr = 64, pt = 8, pb = 22;
     const X = i => pl + i / (n - 1) * (W - pl - pr), Y = v => pt + (hi - v) / (hi - lo) * (H - pt - pb);
+    cs.geo = { lo, hi, pt, pb, H, W, pl, pr, n, X, Y, C, T };
     const path = arr => arr.map((v, i) => v == null ? '' : `${i && arr[i - 1] != null ? 'L' : 'M'}${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join('');
-    const ink = css('--ink'), cob = css('--cobt'), amb = css('--amb'), up = css('--up'), dn = css('--dn'), mut = css('--mut'), ln = css('--line');
+    const ink = css('--ink'), cob = css('--brandt'), amb = css('--amb'), up = css('--up'), dn = css('--dn'), mut = css('--mut'), ln = css('--line'), card = css('--card');
     let g = '';
     for (let k = 0; k <= 3; k++) { const v = lo + (hi - lo) * k / 3; g += `<line x1="${pl}" x2="${W - pr}" y1="${Y(v)}" y2="${Y(v)}" stroke="${ln}"/>`; }
     const x0 = X(n - 1) - Math.min(60, (W - pl - pr) * 0.15);
-    g += `<rect x="${x0}" y="${Y(a.target)}" width="${W - pr - x0}" height="${Y(a.price) - Y(a.target)}" fill="${up}" opacity=".13"/><rect x="${x0}" y="${Y(a.price)}" width="${W - pr - x0}" height="${Y(a.stop) - Y(a.price)}" fill="${dn}" opacity=".13"/>`;
-    g += `<path d="${path(S.m200)}" fill="none" stroke="${amb}" stroke-width="2"/><path d="${path(S.m50)}" fill="none" stroke="${cob}" stroke-width="2"/><path d="${path(S.c)}" fill="none" stroke="${ink}" stroke-width="1.6"/>`;
-    [[a.target, up], [a.stop, dn]].forEach(([v, c]) => { g += `<line x1="${x0}" x2="${W - pr}" y1="${Y(v)}" y2="${Y(v)}" stroke="${c}" stroke-width="2" stroke-dasharray="5 3"/>`; });
+    g += `<rect x="${x0}" y="${Y(cs.target)}" width="${W - pr - x0}" height="${Math.max(0, Y(a.price) - Y(cs.target))}" fill="${up}" opacity=".13"/><rect x="${x0}" y="${Y(a.price)}" width="${W - pr - x0}" height="${Math.max(0, Y(cs.stop) - Y(a.price))}" fill="${dn}" opacity=".13"/>`;
+    g += `<path d="${path(M200)}" fill="none" stroke="${amb}" stroke-width="2"/><path d="${path(M50)}" fill="none" stroke="${cob}" stroke-width="2"/><path d="${path(C)}" fill="none" stroke="${ink}" stroke-width="1.6" stroke-linejoin="round"/>`;
+    [[cs.target, up], [cs.stop, dn]].forEach(([v, c]) => { g += `<line x1="${pl}" x2="${W - pr}" y1="${Y(v)}" y2="${Y(v)}" stroke="${c}" stroke-width="1.5" stroke-dasharray="5 4" opacity=".9"/>`; });
     g += `<circle cx="${X(n - 1)}" cy="${Y(a.price)}" r="4.5" fill="${ink}"/>`;
-    // Etiketter till höger, knuffade isär så de inte krockar
-    const labs = [[a.target, up, 'Mål'], [a.price, ink, nf(a.price, a.price < 100 ? 2 : 0)], [a.stop, dn, 'Stop']].map(([v, c, t]) => ({ y: Y(v) + 4, c, t }));
-    for (let i = 1; i < labs.length; i++) if (labs[i].y - labs[i - 1].y < 14) labs[i].y = labs[i - 1].y + 14;
-    labs.forEach(l => g += `<text x="${W - pr + 5}" y="${l.y}" font-size="12" fill="${l.c}">${l.t}</text>`);
-    const d0 = new Date(S.t[0] * 1000), d1 = new Date(S.t[n - 1] * 1000), mon = d => d.toLocaleDateString('sv-SE', { month: 'short', year: '2-digit' });
+    // Handtag till höger
+    const handle = (v, c, t) => { const y = Y(v); return `<g><rect x="${W - pr + 4}" y="${y - 12}" width="${pr - 6}" height="24" rx="8" fill="${c}"/><text x="${W - pr + 4 + (pr - 6) / 2}" y="${y + 4}" font-size="11" font-weight="700" fill="${card}" text-anchor="middle">${t} ${nf(v, v < 100 ? 1 : 0)}</text></g>`; };
+    g += handle(cs.target, up, 'Mål') + handle(cs.stop, dn, 'Stop');
+    if (cs.cross != null) {
+      const i = Math.max(0, Math.min(n - 1, cs.cross)), x = X(i), y = Y(C[i]);
+      g += `<line x1="${x}" x2="${x}" y1="${pt}" y2="${H - pb}" stroke="${mut}" stroke-dasharray="3 3"/><circle cx="${x}" cy="${y}" r="5" fill="${card}" stroke="${ink}" stroke-width="2"/>`;
+    }
+    const d0 = new Date(T[0] * 1000), d1 = new Date(T[n - 1] * 1000), mon = d => d.toLocaleDateString('sv-SE', { day: cs.range < 100 ? 'numeric' : undefined, month: 'short', year: cs.range < 100 ? undefined : '2-digit' });
     g += `<text x="${pl}" y="${H - 5}" font-size="12" fill="${mut}">${mon(d0)}</text><text x="${W - pr}" y="${H - 5}" font-size="12" fill="${mut}" text-anchor="end">${mon(d1)}</text>`;
     s.innerHTML = g;
   }
+  function bindChart() {
+    const s = $('pchart'), dz = $('dragzone'), info = $('xinfo');
+    if (!s) return;
+    const fromY = clientY => { const r = s.getBoundingClientRect(), G = cs.geo; const y = clientY - r.top; return G.hi - (y - G.pt) / (G.H - G.pt - G.pb) * (G.hi - G.lo); };
+    let drag = null;
+    dz.addEventListener('pointerdown', e => {
+      const v = fromY(e.clientY), G = cs.geo;
+      drag = Math.abs(G.Y(cs.stop) - G.Y(v)) < Math.abs(G.Y(cs.target) - G.Y(v)) ? 'stop' : 'target';
+      dz.setPointerCapture(e.pointerId); buzz(8); e.preventDefault();
+    });
+    dz.addEventListener('pointermove', e => {
+      if (!drag) return;
+      const price = current.a.price, v = fromY(e.clientY);
+      if (drag === 'stop') cs.stop = Math.min(price * 0.995, Math.max(price * 0.6, v));
+      else cs.target = Math.max(price * 1.005, Math.min(price * 2, v));
+      drawChart(); renderLivePlan();
+    });
+    const end = () => { if (drag) { drag = null; buzz(8); } };
+    dz.addEventListener('pointerup', end); dz.addEventListener('pointercancel', end);
+    const showX = e => {
+      const r = s.getBoundingClientRect(), G = cs.geo, x = e.clientX - r.left;
+      if (x > G.W - G.pr) return;
+      const i = Math.round((x - G.pl) / (G.W - G.pl - G.pr) * (G.n - 1));
+      cs.cross = Math.max(0, Math.min(G.n - 1, i)); drawChart();
+      const v = G.C[cs.cross], ch = v / current.a.price - 1;
+      info.hidden = false;
+      info.innerHTML = `<b class="num">${nf(v)}</b> <span class="mut">${new Date(G.T[cs.cross] * 1000).toLocaleDateString('sv-SE', { day: 'numeric', month: 'short', year: 'numeric' })}</span><br><span class="small ${ch <= 0 ? 'up' : 'dn'}">Idag ${pct(-ch / (1 + ch))} från då</span>`;
+      info.style.left = Math.min(G.W - G.pr - 150, Math.max(0, G.X(cs.cross) - 75)) + 'px';
+    };
+    s.addEventListener('pointerdown', showX); s.addEventListener('pointermove', e => { if (e.pointerType === 'mouse' || e.buttons) showX(e); });
+    const hide = () => { cs.cross = null; info.hidden = true; drawChart(); };
+    s.addEventListener('pointerleave', hide); s.addEventListener('pointerup', e => { if (e.pointerType !== 'mouse') setTimeout(hide, 1500); });
+    $('crange').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; cs.range = +b.dataset.r; $('crange').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); buzz(); drawChart(); });
+  }
+  const buzz = (ms = 12) => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) { } };
   const ro = new ResizeObserver(() => drawChart()); ro.observe(document.body);
 
   /* ---------- Backtest ---------- */
@@ -333,7 +410,7 @@
     $('mSum').textContent = sents.slice(-tail).join(' ');
     $('mSumFull').textContent = sents.slice(0, -tail).join(' ');
     $('mMore').hidden = sents.length <= tail;
-    $('mIx').innerHTML = m.indices.filter(x => !x.error).map(x => `<div class="ix" title="${esc(x.name)}: ${nf(x.price, x.price < 50 ? 2 : 0)}"><span>${esc(x.name.replace(/ \(.*\)$/, ''))}</span><b class="num ${x.chg1d >= 0 ? 'up' : 'dn'}">${x.chg1d >= 0 ? '+' : ''}${nf(x.chg1d * 100, 1)} %</b>${spark(x.spark, (x.spark || [])[x.spark.length - 1] >= (x.spark || [])[0])}</div>`).join('');
+    $('mIx').innerHTML = m.indices.filter(x => !x.error).map(x => `<div class="ix" role="button" tabindex="0" data-s="${esc(x.symbol)}" title="${esc(x.name)}: ${nf(x.price, x.price < 50 ? 2 : 0)}"><span>${esc(x.name.replace(/ \(.*\)$/, ''))}</span><b class="num ${x.chg1d >= 0 ? 'up' : 'dn'}">${x.chg1d >= 0 ? '+' : ''}${nf(x.chg1d * 100, 1)} %</b>${spark(x.spark, (x.spark || [])[x.spark.length - 1] >= (x.spark || [])[0])}</div>`).join('');
     $('mUpd').textContent = isDemo() ? '' : `Kurser fördröjda cirka 15 min.`;
     $('cCount').textContent = isDemo() ? '' : `Skannat ${(m.all || []).length || m.screenedCount} av ${m.universeCount || '–'} aktier${m.screenUpdatedAt ? ', senast ' + ago(Date.parse(m.screenUpdatedAt)) : ''}. ${(m.buys || []).length} i köpläge just nu.`;
     lastMarket = m;
@@ -351,30 +428,108 @@
   }
 
   /* ---------- Dagens chans ---------- */
-  let heroSym = null;
-  async function renderHero(m) {
+  let heroSym = null, heroPicks = [], heroI = 0;
+  const heroCache = {};
+  async function renderHero(m, step) {
     const maxP = maxPrice();
-    const buys = (m.buys || []).filter(c => c.price <= maxP), cands = (m.candidates || []).filter(c => c.price <= maxP);
-    const ok = c => !(c.news && c.news.dir < 0);
-    const pick = buys.find(ok) || cands.find(ok) || buys[0] || cands[0];
+    if (m) {
+      const buys = (m.buys || []).filter(c => c.price <= maxP), cands = (m.candidates || []).filter(c => c.price <= maxP);
+      const ok = c => !(c.news && c.news.dir < 0), seen = new Set();
+      heroPicks = [...buys.filter(ok), ...cands.filter(ok), ...buys, ...cands].filter(c => !seen.has(c.sym) && seen.add(c.sym)).slice(0, 6);
+      const k = heroPicks.findIndex(c => c.sym === heroSym); heroI = k >= 0 ? k : 0;
+    }
+    if (step) heroI = (heroI + step + heroPicks.length) % heroPicks.length;
+    const pick = heroPicks[heroI];
     const el = $('hero');
     if (!pick) { el.innerHTML = `<div class="k">Dagens chans</div><div class="nm"><b>Inget läge just nu</b></div><p>Ingen aktie i din prisklass sticker ut. Det är helt normalt, och att vänta är också en del av planen. Screenern letar vidare under dagen.</p>`; return; }
-    if (heroSym === pick.sym && el.dataset.ok) return;
-    heroSym = pick.sym;
+    if (!step && heroSym === pick.sym && el.dataset.ok) return;
+    heroSym = pick.sym; delete el.dataset.ok;
+    const dots = heroPicks.length > 1 ? `<div class="dots" aria-label="Förslag ${heroI + 1} av ${heroPicks.length}">${heroPicks.map((_, i) => `<i${i === heroI ? ' class="on"' : ''}></i>`).join('')}</div>` : '';
+    if (step) { el.classList.remove('swl', 'swr'); void el.offsetWidth; el.classList.add(step > 0 ? 'swl' : 'swr'); }
     try {
-      const [d, idx, events, sector] = await Promise.all([chart(pick.sym), indexSeries(), isDemo() ? Promise.resolve({}) : api('/events?symbol=' + encodeURIComponent(pick.sym)).catch(() => ({})), isDemo() ? Promise.resolve(null) : api('/sector?symbol=' + encodeURIComponent(pick.sym)).catch(() => null)]);
+      const [d, idx, events, sector] = heroCache[pick.sym] || (heroCache[pick.sym] = await Promise.all([chart(pick.sym), indexSeries(), isDemo() ? Promise.resolve({}) : api('/events?symbol=' + encodeURIComponent(pick.sym)).catch(() => ({})), isDemo() ? Promise.resolve(null) : api('/sector?symbol=' + encodeURIComponent(pick.sym)).catch(() => null)]));
+      if (heroSym !== pick.sym) return;
       const fx = await fxRate(d.currency);
       const a = Analys.analyze(d, idx, { cash: settings.cash, riskPct: settings.riskPct, fx, events, sector: sector && sector.name ? sector : null, mode: settings.mode });
       const okN = a.checks.filter(c => c.ok).length, buy = a.verdict.light === 'gron';
       const c = d.c.filter(x => x != null).slice(-60), lo = Math.min(...c, a.stop), hi = Math.max(...c, a.target), Y = v => 64 - (v - lo) / ((hi - lo) || 1) * 60, X = i => i / (c.length - 1) * 300;
-      el.innerHTML = `<div class="k">${buy ? 'Dagens chans' : 'Närmast ett köpläge'}</div>
+      el.innerHTML = `<div class="k" style="display:flex;justify-content:space-between;align-items:center"><span>${buy ? 'Dagens chans' : 'Närmast ett köpläge'}</span>${dots}</div>
         <div class="nm"><b>${esc(pick.name.replace(/ \(publ\)| AB$|Aktiebolaget /g, ''))}</b><span class="num">${nf(a.price)} kr</span></div>
         <svg viewBox="0 0 300 68" preserveAspectRatio="none" aria-hidden="true"><line x1="0" x2="300" y1="${Y(a.target)}" y2="${Y(a.target)}" stroke="#f5c542" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/><line x1="0" x2="300" y1="${Y(a.stop)}" y2="${Y(a.stop)}" stroke="#ff9e9e" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/><path d="${c.map((v, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join('')}" fill="none" stroke="#fff" stroke-width="2.5" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>
         <div class="ch">${buy ? `<span class="gold">${a.verdict.half ? 'Nästan köpläge' : a.setup === 'utbrott' ? 'Utbrott' : 'Köpläge'}</span>${a.verdict.half ? '<span>Halv risk</span>' : ''}` : '<span>Bevaka</span>'}<span>${okN} av ${a.checks.length} villkor</span><span>Max förlust ${kr(a.position.maxLoss)}</span></div>
-        <button id="heroBtn">${buy ? 'Se planen' : 'Se vad som saknas'}</button>`;
+        <button id="heroBtn">${buy ? 'Se planen' : 'Se vad som saknas'}</button>${heroPicks.length > 1 && !store.get('swiped') ? '<p class="small" style="text-align:center;margin-top:8px">Svep åt sidan för fler förslag</p>' : ''}`;
       el.dataset.ok = 1;
       $('heroBtn').addEventListener('click', () => { $('q').value = pick.name; analyse(pick.sym, pick.name); });
     } catch (e) { el.innerHTML = `<div class="k">Dagens chans</div><div class="nm"><b>${esc(pick.name)}</b></div><p>Kunde inte hämta kursen just nu.</p>`; }
+  }
+  (() => { // svep mellan förslagen
+    const el = $('hero'); let x0 = null, y0 = 0;
+    el.addEventListener('pointerdown', e => { if (e.target.closest('button')) return; x0 = e.clientX; y0 = e.clientY; });
+    el.addEventListener('pointerup', e => {
+      if (x0 == null) return; const dx = e.clientX - x0, dy = e.clientY - y0; x0 = null;
+      if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.3 && heroPicks.length > 1) { buzz(8); store.set('swiped', 1); renderHero(null, dx < 0 ? 1 : -1); }
+    });
+    el.addEventListener('pointercancel', () => x0 = null);
+    el.addEventListener('keydown', e => { if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') renderHero(null, e.key === 'ArrowRight' ? 1 : -1); });
+  })();
+
+  /* ---------- Dra ner för att uppdatera ---------- */
+  (() => {
+    const ind = $('ptr'); let y0 = null, dy = 0;
+    addEventListener('touchstart', e => { y0 = !$('v-idag').hidden && scrollY <= 0 && !document.querySelector('dialog[open]') ? e.touches[0].clientY : null; dy = 0; }, { passive: true });
+    addEventListener('touchmove', e => {
+      if (y0 == null) return; dy = Math.max(0, e.touches[0].clientY - y0);
+      ind.style.transform = `translate(-50%, ${Math.min(dy, 110) * 0.6 - 50}px) rotate(${dy * 3}deg)`; ind.classList.toggle('go', dy > 80);
+    }, { passive: true });
+    addEventListener('touchend', async () => {
+      if (y0 == null) return; y0 = null;
+      if (dy > 80) { buzz(15); ind.classList.add('spin'); heroSym = null; for (const k in heroCache) delete heroCache[k]; try { await renderIdag(true); } catch (e) { } ind.classList.remove('spin'); }
+      ind.style.transform = ''; ind.classList.remove('go');
+    });
+  })();
+
+  /* ---------- Tryck på ett index för egen graf ---------- */
+  $('mIx').addEventListener('click', async e => {
+    const t = e.target.closest('.ix'); if (!t || !lastMarket) return;
+    const x = lastMarket.indices.find(i => i.symbol === t.dataset.s); if (!x) return;
+    buzz(); const dlg = $('ixDlg'), box = $('ixDlgIn');
+    box.innerHTML = `<h3 style="margin:0">${esc(x.name)}</h3><p class="small mut">Hämtar grafen …</p>`; dlg.showModal();
+    try {
+      const d = isDemo() ? Analys.demoSeries(7, 0.0004) : await chart(x.symbol), c = Analys.clean(d);
+      const draw = n => {
+        const cc = c.c.slice(-n), tt = c.t.slice(-n), lo = Math.min(...cc), hi = Math.max(...cc), Y = v => 96 - (v - lo) / ((hi - lo) || 1) * 90, X = i => i / (cc.length - 1) * 300;
+        const ch = cc[cc.length - 1] / cc[0] - 1, ma = (k) => { const a = c.c.slice(-k); return a.length >= k ? a.reduce((s, v) => s + v, 0) / k : null; }, m50 = ma(50), m200 = ma(200), last = cc[cc.length - 1];
+        box.innerHTML = `<h3 style="margin:0">${esc(x.name)}</h3>
+          <div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:4px"><b class="num" style="font-size:22px">${nf(last, last < 50 ? 2 : 0)}</b><b class="num ${ch >= 0 ? 'up' : 'dn'}">${ch >= 0 ? '+' : ''}${nf(ch * 100, 1)} %</b></div>
+          <svg viewBox="0 0 300 100" preserveAspectRatio="none" style="width:100%;height:160px;margin-top:8px;display:block"><path d="${cc.map((v, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join('')} L300,100 L0,100Z" fill="${ch >= 0 ? css('--up') : css('--dn')}" opacity=".12"/><path d="${cc.map((v, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join('')}" fill="none" stroke="${ch >= 0 ? css('--up') : css('--dn')}" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>
+          <div class="small mut" style="display:flex;justify-content:space-between"><span>${new Date(tt[0] * 1000).toLocaleDateString('sv-SE')}</span><span>${new Date(tt[tt.length - 1] * 1000).toLocaleDateString('sv-SE')}</span></div>
+          <div class="seg" id="ixR" style="margin-top:10px">${[[21, '1 mån'], [63, '3 mån'], [126, '6 mån'], [252, '1 år']].map(([k, l]) => `<button data-n="${k}" aria-pressed="${k === n}">${l}</button>`).join('')}</div>
+          <p class="small" style="margin:10px 0 0">${m50 && m200 ? (last > m50 && m50 > m200 ? 'Över både 50- och 200-dagars snitt: börsen är i upptrend, bra läge för köp enligt reglerna.' : last > m200 ? 'Över 200-dagars snitt men under eller nära 50-dagars: lite osäkert, reglerna är försiktigare.' : 'Under 200-dagars snitt: svag börs. Reglerna ger få eller inga köplägen nu.') : ''}</p>`;
+        $('ixR').addEventListener('click', ev => { const b = ev.target.closest('button'); if (b) { buzz(5); draw(+b.dataset.n); } });
+      };
+      draw(126);
+    } catch (err) { box.innerHTML += `<p class="small dn">Kunde inte hämta: ${esc(err.message)}</p>`; }
+  });
+  $('mIx').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.closest('.ix')) e.target.click(); });
+  $('ixDlgClose').addEventListener('click', () => $('ixDlg').close());
+
+  /* ---------- Fest när en affär går plus ---------- */
+  function confetti() {
+    if (calm()) return;
+    const cv = document.createElement('canvas'), W = cv.width = innerWidth * devicePixelRatio, H = cv.height = innerHeight * devicePixelRatio, g = cv.getContext('2d');
+    cv.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:9999'; document.body.appendChild(cv);
+    const cols = ['#F5C542', '#2B23B8', '#16a34a', '#8b85ff', '#ffffff'], P = Array.from({ length: 140 }, () => ({ x: W / 2, y: H * 0.45, vx: (Math.random() - .5) * 26 * devicePixelRatio, vy: (-Math.random() * 22 - 6) * devicePixelRatio, s: (5 + Math.random() * 6) * devicePixelRatio, r: Math.random() * 6, vr: (Math.random() - .5) * .4, c: cols[Math.random() * cols.length | 0] }));
+    let f = 0; (function tick() {
+      g.clearRect(0, 0, W, H);
+      P.forEach(p => { p.x += p.vx; p.y += p.vy; p.vy += .7 * devicePixelRatio; p.vx *= .985; p.r += p.vr; g.save(); g.translate(p.x, p.y); g.rotate(p.r); g.fillStyle = p.c; g.globalAlpha = Math.max(0, 1 - f / 110); g.fillRect(-p.s / 2, -p.s / 4, p.s, p.s / 2); g.restore(); });
+      if (++f < 110) requestAnimationFrame(tick); else cv.remove();
+    })();
+  }
+  function cheer0(text) { const t = document.createElement('div'); t.className = 'toast calm'; t.innerHTML = `<b>Bra hanterat</b><span>${esc(text)}</span>`; document.body.appendChild(t); setTimeout(() => t.classList.add('out'), 3200); setTimeout(() => t.remove(), 3700); }
+  function cheer(title, text) {
+    confetti(); buzz([30, 60, 30]);
+    const t = document.createElement('div'); t.className = 'toast'; t.innerHTML = `<b>${esc(title)}</b><span>${esc(text)}</span>`;
+    document.body.appendChild(t); setTimeout(() => t.classList.add('out'), 3200); setTimeout(() => t.remove(), 3700);
   }
 
   /* ---------- Utvecklingsrutan: följer du planen? ---------- */
@@ -459,7 +614,18 @@
       el().innerHTML = `<div class="row"><span>Nu <b class="num">${nf(price)}</b></span><b class="num ${pnl >= 0 ? 'up' : 'dn'}">${pnl >= 0 ? '+' : ''}${kr(pnl)} (${rNow >= 0 ? '+' : ''}${nf(rNow, 1)}R)</b></div>
         <div class="lb" style="--s:${pos(t.entry)}%;--e:${pos(t.target || hi)}%"><i style="left:${pos(price)}%"></i></div>
         <div class="row small mut"><span>Stop ${nf(lo)}</span><span>Köp ${nf(t.entry)}</span><span>Mål ${nf(t.target || hi)}</span></div>
-        <div class="${todo[0]}" style="margin-top:6px;font-weight:600">${todo[1]}</div>`;
+        <div class="${todo[0]}" style="margin-top:6px;font-weight:600">${todo[1]}</div>
+        <details class="sim"><summary>Tänk om kursen blir …</summary>
+          <input type="range" min="${(lo * 0.95).toFixed(2)}" max="${(hi * 1.05).toFixed(2)}" step="${(price / 1000).toFixed(3)}" value="${price.toFixed(2)}" aria-label="Simulerad kurs">
+          <div class="simout"></div></details>`;
+      const sim = el().querySelector('.sim input'), out = el().querySelector('.simout');
+      const upd = () => {
+        const x = +sim.value, rx = R0 > 0 ? (x - t.entry) / R0 : 0, kx = (x - t.entry) * t.shares * (t.fx || 1);
+        const al = Analys.tradeAlerts(t, { price: x, highClose: Math.max(q.highClose, x), days: q.days }, {}).alerts.map(a => a.id);
+        const act = al.includes('stop') ? ['dn', 'Stop loss slår till och säljer. Affären är slut, skriv i journalen.'] : al.includes('t2') ? ['up', 'Mål 2 nått: sälj resten.'] : al.includes('t1') ? ['up', `Mål 1 nått: sälj hälften och flytta stop till ${nf(t.entry)}.`] : al.includes('r1') ? ['up', `Flytta stop loss till köppriset ${nf(t.entry)}.`] : x < t.entry ? ['', 'Ligger under köppriset men över stop loss: håll, låt planen jobba.'] : ['', 'Håll. Inget att göra än.'];
+        out.innerHTML = `<div class="row"><b class="num">${nf(x)}</b><b class="num ${kx >= 0 ? 'up' : 'dn'}">${kx >= 0 ? '+' : ''}${kr(kx)} (${rx >= 0 ? '+' : ''}${nf(rx, 1)}R)</b></div><div class="${act[0]}" style="font-weight:600;margin-top:4px">${act[1]}</div>`;
+      };
+      sim.addEventListener('input', upd); upd();
     } catch (e) { if (el()) el().innerHTML = '<span class="mut">Kunde inte hämta kursen just nu.</span>'; }
   }
   $('jlist').addEventListener('click', e => {
@@ -474,7 +640,10 @@
     if ($('closeDlg').returnValue !== 'ok' || closing == null) return;
     const v = parseFloat($('closeForm').exit.value); if (!isFinite(v)) return;
     const j = store.get('journal', []); const t = j.find(x => x.id === closing); if (t) { t.exit = v; t.closed = today(); }
-    store.set('journal', j); closing = null; sync(); renderJournal();
+    store.set('journal', j); closing = null; sync(); renderJournal(); renderKpi();
+    if (t) { const r = (v - t.entry) / (t.entry - (t.stop0 ?? t.stop)), kr0 = (v - t.entry) * t.shares * (t.fx || 1);
+      if (r > 0.05) cheer(r >= 1.8 ? 'Målet nått!' : 'Vinst!', `${t.name}: +${nf(r, 1)}R, ungefär +${kr(kr0)}. Du följde planen.`);
+      else if (r >= -1.15) { buzz(20); cheer0(`${t.name}: ${nf(r, 1)}R. Förlusten stannade inom planen. Det är så man överlever på börsen.`); } }
   });
   $('buyDlg').addEventListener('close', () => {
     if ($('buyDlg').returnValue !== 'ok' || !current) return;
@@ -601,6 +770,7 @@
       const list = isDemo() ? DEMO.map(x => x.symbol) : await api('/universe');
       const idx = await indexSeries();
       const res = { strikt: [], balans: [], aktiv: [], grund: [], days: 0, stocks: 0, from: null, to: null, v: 2 };
+      labData = []; labIdx = idx;
       let done = 0, i = 0;
       const worker = async () => {
         while (i < list.length) {
@@ -608,7 +778,7 @@
           try {
             const d = await chart(sym);
             const c = Analys.clean(d); if (c.c.length < 260) continue;
-            res.stocks++;
+            res.stocks++; labData.push({ sym, d });
             const span = (c.t[c.t.length - 1] - c.t[220]) / 86400; res.days = Math.max(res.days, span);
             res.from = Math.min(res.from || Infinity, c.t[220] * 1000); res.to = Math.max(res.to || 0, c.t[c.t.length - 1] * 1000);
             for (const v of ['strikt', 'balans', 'aktiv', 'grund']) {
@@ -655,7 +825,53 @@
         ${['strikt', 'balans', 'aktiv'].map(k => `<tr${k === cur ? ' style="font-weight:800"' : ''}><td>${MN[k]}${k === cur ? ' (ditt läge)' : ''}</td><td class="num" style="text-align:right">${nf(S[k].perW, 1)}</td><td class="num" style="text-align:right">${nf(S[k].win * 100, 0)} %</td><td class="num" style="text-align:right">${S[k].avg >= 0 ? '+' : ''}${nf(S[k].avg, 2)}R</td></tr>`).join('')}
         <tr><td colspan="4" class="mut" style="padding-top:6px">Totalt resultat på hela perioden: ${['strikt', 'balans', 'aktiv'].map(k => `${MN[k]} ${S[k].n ? (S[k].avg * S[k].n >= 0 ? '+' : '') + nf(S[k].avg * S[k].n, 0) + 'R' : '–'}`).join(', ')}</td></tr>
         <tr><td>Bara grundupplägget</td><td class="num" style="text-align:right">${nf(G.perW, 1)}</td><td class="num" style="text-align:right">${nf(G.win * 100, 0)} %</td><td class="num" style="text-align:right">${G.avg >= 0 ? '+' : ''}${nf(G.avg, 2)}R</td></tr></table>
+      <h3 style="margin:20px 0 6px">Regellabbet</h3><div id="labBox"></div>
       <p class="small mut" style="margin:12px 0 0">Testet räknar med de villkor som går att se i historiken: trend, rekyl, vändning, RSI, likviditet, 2R till motstånd, börsens läge och relativ styrka. Affärer med halv risk räknas som halva R. Rapportdatum, bransch och riskbetyg finns inte bakåt i tiden, så i verkligheten blir det ungefär 20–30 % färre köplägen. Högst en affär åt gången per aktie. Historiken garanterar inget om framtiden. Kört ${new Date(res.at).toLocaleDateString('sv-SE')}.</p>`;
+    renderLab({ perW: A1.perW, tot: A1.avg * A1.n });
+  }
+  /* ---------- Regellabbet: dra i reglerna och se resultatet ---------- */
+  let labData = null, labIdx = null, labT = null, labRun = 0, labP = null;
+  const LAB_DEF = () => ({ rsiLo: 35, rsiHi: settings.mode === 'strikt' ? 65 : 70, rrMin: 2, liqMin: 10, tgtR: 2, useMkt: true, useRs: true, useRsPull: settings.mode === 'strikt', breakout: settings.mode === 'aktiv', half: settings.mode === 'aktiv' });
+  const LF = { rsiLo: v => v, rsiHi: v => v, rrMin: v => nf(v, 2) + 'R', liqMin: v => v + ' Mkr', tgtR: v => nf(v, 1) + 'R' };
+  function renderLab(baseline) {
+    const box = $('labBox'); if (!box) return;
+    if (!labData || !labData.length) { box.innerHTML = '<p class="small mut" style="margin:0">Tryck på <b>Kör testet igen</b> så låses labbet upp. Där drar du i reglerna och ser direkt hur många köplägen det hade blivit och hur de hade gått.</p>'; return; }
+    labP = labP || LAB_DEF();
+    const sl = (k, lab, min, max, step) => `<label class="lab"><span>${lab}<b id="lv-${k}">${LF[k](labP[k])}</b></span><input type="range" data-k="${k}" min="${min}" max="${max}" step="${step}" value="${labP[k]}"></label>`;
+    const tg = (k, lab) => `<label class="labt"><input type="checkbox" data-k="${k}" ${labP[k] ? 'checked' : ''}><span>${lab}</span></label>`;
+    box.innerHTML = `<p class="small mut" style="margin:0 0 6px">Dra i reglerna. Allt räknas om på samma ${labData.length} aktier.</p>
+      <div id="labOut" class="labout"></div>
+      ${sl('rsiLo', 'RSI lägst', 20, 50, 1)}${sl('rsiHi', 'RSI högst', 55, 85, 1)}${sl('rrMin', 'Minsta utrymme till motstånd', 1, 3, 0.25)}${sl('liqMin', 'Minsta omsättning per dag', 1, 30, 1)}${sl('tgtR', 'Mål 1, där du säljer hälften', 1.5, 4, 0.5)}
+      <div class="labts">${tg('useMkt', 'Börsen ska vara i upptrend')}${tg('useRs', 'Starkare än börsen senaste 3 mån')}${tg('useRsPull', 'Föll mindre än börsen i rekylen')}${tg('breakout', 'Utbrott räknas också')}${tg('half', 'Nästan köpläge med halv risk')}</div>
+      <button id="labReset" style="width:100%;margin-top:10px">Återställ till ditt läge</button>`;
+    box.querySelectorAll('input').forEach(inp => inp.addEventListener('input', () => {
+      const k = inp.dataset.k; labP[k] = inp.type === 'checkbox' ? inp.checked : +inp.value;
+      if (inp.type === 'range') $('lv-' + k).textContent = LF[k](+inp.value);
+      buzz(4); clearTimeout(labT); labT = setTimeout(() => runLab(baseline), 250);
+    }));
+    $('labReset').addEventListener('click', () => { labP = LAB_DEF(); buzz(); renderLab(baseline); });
+    runLab(baseline);
+  }
+  async function runLab(baseline) {
+    const id = ++labRun, out = $('labOut'); if (!out) return;
+    out.style.opacity = .5;
+    const tr = [];
+    for (let k = 0; k < labData.length; k++) {
+      const b = Analys.backtest(labData[k].d, labIdx, 'labb', { params: labP });
+      if (b) tr.push(...b.trades);
+      if (k % 20 === 19) { await new Promise(r => setTimeout(r)); if (id !== labRun) return; }
+    }
+    const res = store.get('rt', {}), weeks = Math.max(1, (res.days || 760) / 7);
+    const rs = tr.filter(t => t.why !== 'Öppen').map(t => t.r), avg = rs.length ? rs.reduce((a, x) => a + x, 0) / rs.length : 0, tot = avg * tr.length, win = rs.length ? rs.filter(r => r > 0).length / rs.length : 0;
+    const base = baseline || { perW: 0, tot: 0 }, mx = Math.max(Math.abs(tot), Math.abs(base.tot), 1);
+    const bar = (v, c) => `<div class="labbar"><i style="${v >= 0 ? 'left:50%' : 'right:50%'};width:${Math.abs(v) / mx * 50}%;background:${c}"></i></div>`;
+    const row = (lab, v, c, m) => `<div class="labrow"><span${m ? ' class="mut"' : ''}>${lab}</span>${bar(v, c)}<b class="num${m ? ' mut' : ''}">${v >= 0 ? '+' : ''}${nf(v, 0)}R</b></div>`;
+    out.style.opacity = 1;
+    out.innerHTML = `<div class="bt">
+        <div class="pl"><span>Köplägen per vecka</span><b class="num">${nf(tr.length / weeks, 1)}</b><small>ditt läge: ${nf(base.perW, 1)}</small></div>
+        <div class="pl ${avg > 0 ? 'tgt' : avg < 0 ? 'stop' : ''}"><span>Snitt per affär</span><b class="num">${avg >= 0 ? '+' : ''}${nf(avg, 2)}R</b><small>${nf(win * 100, 0)} % vinnande</small></div></div>
+      <div style="margin-top:10px;display:grid;gap:6px">${row('Dina reglage', tot, tot >= 0 ? css('--up') : css('--dn'))}${row('Ditt läge nu', base.tot, css('--mut'), 1)}</div>
+      <p class="small mut" style="margin:8px 0 10px">${!tr.length ? 'Inga köplägen alls med de här reglerna.' : tot > base.tot + 3 && avg > 0.1 ? 'Bättre än ditt läge i testet. Men ju mer man skruvar efter historiken, desto större risk att reglerna bara passar just den perioden.' : tot < base.tot - 3 ? 'Sämre än ditt läge i testet.' : 'Ungefär som ditt läge.'}</p>`;
   }
   $('rtRun').addEventListener('click', runRuleTest);
   renderRuleTest(store.get('rt', null));

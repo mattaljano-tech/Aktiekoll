@@ -292,14 +292,16 @@
     const day = t => Math.floor(t / 86400);
     const trades = []; let i = 220;
     const vr = variant === 'alla' ? 'strikt' : variant;
-    const rsiHi = vr === 'strikt' ? 65 : 70;
+    // Regellabbet: egna värden på reglerna
+    const P = Object.assign({ rsiLo: 35, rsiHi: vr === 'strikt' ? 65 : 70, rrMin: 2, liqMin: 10, tgtR: 2, useMkt: true, useRs: true, useRsPull: vr === 'strikt', breakout: vr === 'aktiv', half: vr === 'aktiv' }, vr === 'labb' ? opts.params || {} : {});
+    const rsiHi = P.rsiHi;
     while (i < n - 1) {
       const p = c[i], at = A_[i];
       const trend = p > m200[i] && m200[i] > m200[i - 20];
       const pull = p >= m50[i] * 0.97 && p <= m50[i] * 1.06;
       const turn = p > c[i - 3];
       let brk = false;
-      if (vr === 'aktiv' && trend) {
+      if (P.breakout && trend) {
         const h40 = Math.max(...c.slice(i - 40, i)), l40 = Math.min(...c.slice(i - 40, i));
         brk = p > h40 && h40 / l40 - 1 < 0.15 && d.v[i] >= 1.5 * (mean(d.v.slice(i - 20, i)) || 1);
       }
@@ -310,8 +312,8 @@
       if (!brk && p - (sup - 0.25 * at) >= at && p - (sup - 0.25 * at) <= 3 * at) stop = sup - 0.25 * at;
       const Rk = p - stop;
       if (vr !== 'grund' && trend && (pull || brk)) {
-        const liq = mean(c.slice(i - 59, i + 1).map((x, k) => x * d.v[i - 59 + k])) * (opts.fx || 1) >= 10e6;
-        const rsiOk = brk ? R[i] <= 80 : R[i] >= 35 && R[i] <= rsiHi;
+        const liq = mean(c.slice(i - 59, i + 1).map((x, k) => x * d.v[i - 59 + k])) * (opts.fx || 1) >= P.liqMin * 1e6;
+        const rsiOk = brk ? R[i] <= 80 : R[i] >= P.rsiLo && R[i] <= rsiHi;
         const res = hiWin.filter(h => h > p * 1.005);
         const rr = brk || !res.length ? 9 : (Math.min(...res) - p) / Rk;
         let mkt = true, rs = true, rsPull = true;
@@ -326,20 +328,20 @@
           rsPull = sDD - iDD >= -0.03;
         }
         const t2 = brk || turn;
-        const soft = [rsiOk, rs, t2].filter(x => !x).length;
-        const base = liq && rr >= 2 && mkt && (vr !== 'strikt' || rsPull);
+        const soft = [rsiOk, rs || !P.useRs, t2].filter(x => !x).length;
+        const base = liq && rr >= P.rrMin && (mkt || !P.useMkt) && (rsPull || !P.useRsPull);
         if (base && soft === 0) ok = true;
-        else if (vr === 'aktiv' && base && soft === 1 && (pull || brk)) { ok = true; w = 0.5; }
+        else if (P.half && base && soft === 1 && (pull || brk)) { ok = true; w = 0.5; }
         else ok = false;
       }
       if (!ok || !(Rk > 0)) { i++; continue; }
-      const k = 2 * Rk / at, tStop = Math.round(k * k * 1.5);
-      const t1 = p + 2 * Rk, t2 = p + 3 * Rk;
+      const k = P.tgtR * Rk / at, tStop = Math.round(k * k * 1.5);
+      const t1 = p + P.tgtR * Rk, t2 = p + (P.tgtR + 1) * Rk;
       let curStop = stop, half = false, hiClose = p, result = 0, j = i + 1, exitP = null, why = '';
       for (; j < n; j++) {
         const o = d.o[j], h = d.h[j], l = d.l[j], cl = c[j];
         if (l <= curStop) { exitP = Math.min(o, curStop); why = half ? 'Släpande stop' : (curStop >= p ? 'Stop på köppris' : 'Stop loss'); break; }
-        if (!half && h >= t1) { half = true; result += 0.5 * 2; curStop = Math.max(curStop, p); }
+        if (!half && h >= t1) { half = true; result += 0.5 * P.tgtR; curStop = Math.max(curStop, p); }
         if (half && h >= t2) { exitP = t2; why = 'Mål 2'; break; }
         if (!half && h >= p + Rk) curStop = Math.max(curStop, p);
         hiClose = Math.max(hiClose, cl);
