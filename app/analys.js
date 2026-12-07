@@ -135,6 +135,18 @@
 
     const risk = riskScore({ vol, mdd, beta: b, turnover });
 
+    /* Marknaden: OMXS30 över sitt MA200? Och är aktien starkare än index? */
+    let marketUp = null, rs3m = null, idxTxt = 'Ingen indexdata';
+    if (idx) {
+      const ic = clean(idx).c;
+      if (ic.length >= 210) {
+        const im200 = last(sma(ic, 200));
+        marketUp = last(ic) > im200;
+        idxTxt = `OMXS30 ${((last(ic) / im200 - 1) * 100).toFixed(1).replace('.', ',')} % från MA200`;
+        if (n > 63 && ic.length > 63) rs3m = (price / c[n - 64]) / (last(ic) / ic[ic.length - 64]) - 1;
+      }
+    }
+
     const checks = [
       { id: 'trend', ok: price > ma200 && ma200 > ma200Prev, must: true, text: 'Upptrend: kursen över ett stigande MA200', val: `MA200 ${ma200.toFixed(2)}, ${ma200 > ma200Prev ? 'stigande' : 'fallande'}` },
       { id: 'liq', ok: turnover >= 1e6, must: true, text: 'Tillräcklig likviditet: minst 1 Mkr per dag', val: fmtMkr(turnover) },
@@ -142,12 +154,15 @@
       { id: 'rsi', ok: rsiNow >= 35 && rsiNow <= 65, text: 'RSI mellan 35 och 65 (inte överköpt)', val: `RSI ${rsiNow.toFixed(0)}` },
       { id: 'turn', ok: price > c[n - 4], text: 'Har vänt upp de senaste dagarna', val: `${((price / c[n - 4] - 1) * 100).toFixed(1)} % på 3 dagar` },
       { id: 'rr', ok: rrToRes >= 2, text: 'Minst 2R upp till närmaste motstånd', val: resistance ? `${rrToRes.toFixed(1)} R till ${resistance.toFixed(2)}` : 'Inget motstånd i närheten' },
-      { id: 'risk', ok: risk.score <= 7, text: 'Riskbetyg högst 7', val: `${risk.score} / 10` }
+      { id: 'risk', ok: risk.score <= 7, text: 'Riskbetyg högst 7', val: `${risk.score} / 10` },
+      { id: 'market', ok: marketUp !== false, text: 'Börsen i upptrend: OMXS30 över sitt MA200', val: idxTxt },
+      { id: 'rs', ok: rs3m == null || rs3m > 0, text: 'Starkare än börsen senaste 3 månaderna', val: rs3m == null ? 'Ingen indexdata' : `${rs3m >= 0 ? '+' : ''}${(rs3m * 100).toFixed(1).replace('.', ',')} % jämfört med OMXS30` }
     ];
     const mustOk = checks.filter(x => x.must).every(x => x.ok);
     const okCount = checks.filter(x => x.ok).length;
     let verdict;
     if (!mustOk || risk.score >= 9) verdict = { light: 'rod', title: 'Avstå enligt reglerna', text: !checks[0].ok ? 'Aktien är inte i en upptrend. Swing-upplägget handlar bara med trenden.' : !checks[1].ok ? 'För låg omsättning. Det kan bli svårt att sälja när du vill.' : 'Risken är mycket hög.' };
+    else if (marketUp === false && okCount === checks.length - 1) verdict = { light: 'gul', title: 'Bevaka – börsen är svag', text: 'Aktien uppfyller allt, men hela börsen är i nedtrend. Då slår fler köp fel. Vänta, eller handla med halv risk.' };
     else if (okCount === checks.length) verdict = { light: 'gron', title: 'Köpläge enligt reglerna', text: 'Alla villkor i swing-upplägget är uppfyllda. Kontrollera fundamentan innan du köper.' };
     else verdict = { light: 'gul', title: 'Bevaka', text: 'Trenden är rätt, men alla villkor är inte uppfyllda. Lägg aktien på bevakning och vänta på bättre läge.' };
 
@@ -158,7 +173,7 @@
     const capped = shares > capShares; if (capped) shares = capShares;
 
     return {
-      price, chg1d, chg1y, ma50, ma200, rsi: rsiNow, atr: atrNow, vol, mdd, beta: b, turnover, hi52, lo52,
+      price, chg1d, chg1y, marketUp, rs3m, ma50, ma200, rsi: rsiNow, atr: atrNow, vol, mdd, beta: b, turnover, hi52, lo52,
       support: support ? support.p : null, resistance, stop, stopWhy, R, target, target2, rrToRes, hold, risk, checks, verdict,
       position: { shares, value: shares * price * fx, maxLoss: shares * R * fx, riskKr, capped },
       series: { t: d.t.slice(-252), c: c.slice(-252), m50: m50.slice(-252), m200: m200.slice(-252) },
@@ -184,7 +199,7 @@
   /* Journalstatistik */
   function journalStats(trades) {
     const closed = trades.filter(t => t.exit != null);
-    const rs = closed.map(t => (t.exit - t.entry) / (t.entry - t.stop));
+    const rs = closed.map(t => (t.exit - t.entry) / (t.entry - (t.stop0 ?? t.stop)));
     const wins = rs.filter(x => x > 0);
     return {
       count: closed.length, open: trades.length - closed.length,
@@ -194,6 +209,26 @@
     };
   }
 
-  const api = { clean, sma, rsi, atr, maxDrawdown, beta, pivots, riskScore, analyze, demoSeries, journalStats, fmtMkr };
-  if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Analys = api;
+  /* Larm för en öppen affär. trade: {entry, stop0, stop, target, target2, atr, date, timeStop}
+     q: {price, highClose (högsta stängning sedan köpet), days (handelsdagar sedan köpet)}
+     flags: vilka larm som redan skickats. Returnerar nya larm och uppdaterade flaggor. */
+  function tradeAlerts(trade, q, flags = {}) {
+    const f = Object.assign({}, flags), out = [];
+    const R0 = trade.entry - (trade.stop0 ?? trade.stop);
+    const fmt = x => Number(x).toFixed(2).replace('.', ',');
+    const rNow = R0 > 0 ? (q.price - trade.entry) / R0 : 0;
+    const add = (id, prio, title, msg) => { if (!f[id]) { f[id] = 1; out.push({ id, prio, title, msg }); } };
+    if (q.price <= trade.stop) add('stop', 5, `Under stop loss: ${trade.name}`, `Kursen ${fmt(q.price)} är under din stop loss ${fmt(trade.stop)}. Kontrollera att säljordern har gått igenom hos Avanza.`);
+    if (trade.target && q.price >= trade.target) f.r1 = 1; // mål 1 ersätter +1R-larmet
+    if (R0 > 0 && q.price >= trade.entry + R0 && trade.stop < trade.entry) add('r1', 4, `+1R nått: ${trade.name}`, `Kursen ${fmt(q.price)} har nått +1R. Flytta stop loss till köppriset ${fmt(trade.entry)}, så kan affären inte längre gå med förlust.`);
+    if (trade.target && q.price >= trade.target) add('t1', 4, `Mål 1 nått: ${trade.name}`, `Kursen ${fmt(q.price)} har nått mål 1 (${fmt(trade.target)}, +2R). Sälj halva innehavet. Låt resten löpa mot ${fmt(trade.target2)} med släpande stop 2 × ATR under högsta stängning, just nu ${fmt(q.highClose - 2 * trade.atr)}.`);
+    if (trade.target2 && q.price >= trade.target2) add('t2', 4, `Mål 2 nått: ${trade.name}`, `Kursen ${fmt(q.price)} har nått mål 2 (${fmt(trade.target2)}, +3R). Sälj resten, eller dra upp stop loss tätt under kursen.`);
+    if (flags.t1 && trade.atr && q.price <= q.highClose - 2 * trade.atr) add('trail', 4, `Släpande stop nådd: ${trade.name}`, `Kursen ${fmt(q.price)} har fallit 2 × ATR från högsta stängningen ${fmt(q.highClose)}. Enligt planen säljer du resten nu.`);
+    if (trade.timeStop && q.days >= trade.timeStop && !f.t1) add('time', 3, `Tidsstopp: ${trade.name}`, `Affären har legat i ${q.days} handelsdagar utan att nå mål 1 (står på ${rNow >= 0 ? '+' : ''}${rNow.toFixed(1).replace('.', ',')}R). Enligt planen säljer du och letar nästa läge.`);
+    return { alerts: out, flags: f, rNow };
+  }
+
+  const api = { clean, sma, rsi, atr, maxDrawdown, beta, pivots, riskScore, analyze, demoSeries, journalStats, fmtMkr, tradeAlerts };
+  root.Analys = api;
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

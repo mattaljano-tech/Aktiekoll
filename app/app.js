@@ -13,7 +13,7 @@
   const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
   const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
-  let settings = Object.assign({ cash: 50000, riskPct: 1, worker: '' }, store.get('settings', {}));
+  let settings = Object.assign({ cash: 50000, riskPct: 1, worker: '', syncKey: '' }, store.get('settings', {}));
   const isDemo = () => !settings.worker;
 
   /* ---------- Data ---------- */
@@ -179,12 +179,12 @@
       let w = store.get('watch', []);
       if (w.some(x => x.symbol === symbol)) w = w.filter(x => x.symbol !== symbol);
       else w.push({ symbol, name, light: a.verdict.light, risk: a.risk.score, at: today() });
-      store.set('watch', w); render();
+      store.set('watch', w); sync(); render();
     });
     $('journalBtn').addEventListener('click', () => {
       const j = store.get('journal', []);
-      j.unshift({ id: Date.now(), name, symbol, entry: +a.price.toFixed(2), stop: +a.stop.toFixed(2), target: +a.target.toFixed(2), shares: a.position.shares, fx: current.fx, date: today(), why: `Aktiekollen: ${a.verdict.title}, risk ${a.risk.score}/10` });
-      store.set('journal', j); show('journal');
+      j.unshift({ id: Date.now(), name, symbol, currency: current.currency, entry: +a.price.toFixed(2), stop0: +a.stop.toFixed(2), stop: +a.stop.toFixed(2), target: +a.target.toFixed(2), target2: +a.target2.toFixed(2), atr: +a.atr.toFixed(3), timeStop: a.hold.timeStop, shares: a.position.shares, fx: current.fx, date: today(), why: `Aktiekollen: ${a.verdict.title}, risk ${a.risk.score}/10` });
+      store.set('journal', j); sync(); show('journal');
     });
   }
 
@@ -222,7 +222,7 @@
       : '<li class="mut">Inga aktier än. Analysera en aktie och tryck på Lägg till bevakning.</li>';
   }
   $('watch').addEventListener('click', e => {
-    const d = e.target.closest('[data-del]'); if (d) { store.set('watch', store.get('watch', []).filter(x => x.symbol !== d.dataset.del)); renderWatch(); return; }
+    const d = e.target.closest('[data-del]'); if (d) { store.set('watch', store.get('watch', []).filter(x => x.symbol !== d.dataset.del)); sync(); renderWatch(); return; }
     const b = e.target.closest('[data-s]'); if (b) { $('q').value = b.dataset.n; analyse(b.dataset.s, b.dataset.n); }
   });
   $('refreshAll').addEventListener('click', async () => {
@@ -232,7 +232,7 @@
       btn.textContent = `Uppdaterar ${i + 1} av ${w.length} …`;
       try { const d = await chart(w[i].symbol), fx = await fxRate(d.currency), a = Analys.analyze(d, idx, { cash: settings.cash, riskPct: settings.riskPct, fx }); Object.assign(w[i], { light: a.verdict.light, risk: a.risk.score, at: today() }); } catch (e) { w[i].light = 'none'; }
     }
-    store.set('watch', w); btn.disabled = false; btn.textContent = 'Uppdatera alla'; renderWatch();
+    store.set('watch', w); sync(); btn.disabled = false; btn.textContent = 'Uppdatera alla'; renderWatch();
   });
 
   /* ---------- Journal ---------- */
@@ -241,14 +241,15 @@
     const j = store.get('journal', []), st = Analys.journalStats(j);
     $('jstats').innerHTML = `<div><b class="num">${st.count}</b><span>Stängda affärer (${st.open} öppna)</span></div><div><b class="num">${st.winRate == null ? '–' : nf(st.winRate * 100, 0) + ' %'}</b><span>Andel vinster</span></div><div><b class="num" style="color:${(st.avgR || 0) >= 0 ? 'var(--up)' : 'var(--dn)'}">${st.avgR == null ? '–' : (st.avgR >= 0 ? '+' : '') + nf(st.avgR, 2) + ' R'}</b><span>Snitt per affär</span></div><div><b class="num">${kr(st.totalKr)}</b><span>Resultat totalt</span></div>`;
     $('jlist').innerHTML = j.length ? j.map(t => {
-      const r = t.exit != null ? (t.exit - t.entry) / (t.entry - t.stop) : null;
+      const r = t.exit != null ? (t.exit - t.entry) / (t.entry - (t.stop0 ?? t.stop)) : null;
       return `<li><span><b>${esc(t.name)}</b><br><span class="small mut">${esc(t.date)} · ${esc(t.shares)} st · köp ${nf(t.entry)} · stop ${nf(t.stop)}${t.exit != null ? ` · sålt ${nf(t.exit)}` : ''}</span>${t.why ? `<br><span class="small mut">${esc(t.why)}</span>` : ''}</span>
-        ${r != null ? `<b class="num" style="color:${r >= 0 ? 'var(--up)' : 'var(--dn)'}">${r >= 0 ? '+' : ''}${nf(r, 1)} R</b>` : `<span style="display:flex;gap:6px"><button data-close="${t.id}">Stäng</button><button data-rm="${t.id}" aria-label="Radera">Radera</button></span>`}</li>`;
+        ${r != null ? `<b class="num" style="color:${r >= 0 ? 'var(--up)' : 'var(--dn)'}">${r >= 0 ? '+' : ''}${nf(r, 1)} R</b>` : `<span style="display:grid;gap:6px"><button data-close="${t.id}">Stäng</button><button data-stop="${t.id}">Ändra stop</button><button data-rm="${t.id}" aria-label="Radera">Radera</button></span>`}</li>`;
     }).join('') : '<li class="mut">Inga affärer än.</li>';
   }
   $('jlist').addEventListener('click', e => {
-    const c = e.target.closest('[data-close]'), rm = e.target.closest('[data-rm]');
-    if (rm) { store.set('journal', store.get('journal', []).filter(t => t.id !== +rm.dataset.rm)); renderJournal(); return; }
+    const c = e.target.closest('[data-close]'), rm = e.target.closest('[data-rm]'), sb = e.target.closest('[data-stop]');
+    if (rm) { if (rm.dataset.sure) { store.set('journal', store.get('journal', []).filter(t => t.id !== +rm.dataset.rm)); sync(); renderJournal(); } else { rm.dataset.sure = 1; rm.textContent = 'Säker?'; } return; }
+    if (sb) { editing = +sb.dataset.stop; const t = store.get('journal', []).find(x => x.id === editing); $('stopInfo').textContent = `${t.name}: köpt för ${nf(t.entry)}, stop loss nu ${nf(t.stop)}.`; $('stopForm').reset(); $('stopForm').stop.value = t.stop; $('stopDlg').showModal(); return; }
     if (!c) return;
     closing = +c.dataset.close; const t = store.get('journal', []).find(x => x.id === closing);
     $('closeInfo').textContent = `${t.name}: köpt för ${nf(t.entry)}, stop loss ${nf(t.stop)}.`; $('closeForm').reset(); $('closeDlg').showModal();
@@ -257,23 +258,74 @@
     if ($('closeDlg').returnValue !== 'ok' || closing == null) return;
     const v = parseFloat($('closeForm').exit.value); if (!isFinite(v)) return;
     const j = store.get('journal', []); const t = j.find(x => x.id === closing); if (t) { t.exit = v; t.closed = today(); }
-    store.set('journal', j); closing = null; renderJournal();
+    store.set('journal', j); closing = null; sync(); renderJournal();
+  });
+  let editing = null;
+  $('stopDlg').addEventListener('close', () => {
+    if ($('stopDlg').returnValue !== 'ok' || editing == null) return;
+    const v = parseFloat($('stopForm').stop.value); if (!isFinite(v)) return;
+    const j = store.get('journal', []); const t = j.find(x => x.id === editing); if (t) { if (t.stop0 == null) t.stop0 = t.stop; t.stop = v; }
+    store.set('journal', j); editing = null; sync(); renderJournal();
   });
   $('jform').date.value = today();
   $('jform').addEventListener('submit', e => {
     e.preventDefault(); const f = e.target;
     const entry = +f.entry.value, stop = +f.stop.value;
     if (!(stop < entry)) { f.stop.setCustomValidity('Stop loss måste vara lägre än köppriset'); f.stop.reportValidity(); f.stop.setCustomValidity(''); return; }
-    const j = store.get('journal', []); j.unshift({ id: Date.now(), name: f.name.value.trim(), entry, stop, shares: +f.shares.value, date: f.date.value, why: f.why.value.trim(), fx: 1 });
-    store.set('journal', j); f.reset(); f.date.value = today(); renderJournal();
+    const R = entry - stop;
+    const j = store.get('journal', []); j.unshift({ id: Date.now(), name: f.name.value.trim(), symbol: f.symbol.value.trim().toUpperCase(), entry, stop0: stop, stop, target: +(entry + 2 * R).toFixed(2), target2: +(entry + 3 * R).toFixed(2), timeStop: 20, shares: +f.shares.value, date: f.date.value, why: f.why.value.trim(), fx: 1 });
+    store.set('journal', j); f.reset(); f.date.value = today(); sync(); renderJournal();
   });
 
   /* ---------- Inställningar ---------- */
-  function fillSettings() { const f = $('sform'); f.cash.value = settings.cash; f.riskPct.value = settings.riskPct; f.worker.value = settings.worker; $('sMsg').textContent = ''; }
+  function fillSettings() { const f = $('sform'); f.cash.value = settings.cash; f.riskPct.value = settings.riskPct; f.worker.value = settings.worker; $('sMsg').textContent = ''; $('nform').syncKey.value = settings.syncKey || ''; }
+
+  /* ---------- Synk med Workern (för notiser) ---------- */
+  const canSync = () => settings.worker && settings.syncKey;
+  async function priv(method, path, body) {
+    const r = await fetch(settings.worker.replace(/\/+$/, '') + path, { method, headers: { 'X-Key': settings.syncKey, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || ('Fel ' + r.status));
+    return j;
+  }
+  let syncT;
+  function sync() {
+    if (!canSync()) return;
+    clearTimeout(syncT);
+    syncT = setTimeout(() => priv('PUT', '/sync', { trades: store.get('journal', []), watch: store.get('watch', []), settings: { cash: settings.cash, riskPct: settings.riskPct }, appUrl: location.origin + location.pathname }).catch(() => { }), 800);
+  }
+  async function pull() {
+    if (!canSync()) return;
+    try {
+      const s = await priv('GET', '/sync');
+      if (!store.get('journal', []).length && (s.trades || []).length) store.set('journal', s.trades);
+      let w = store.get('watch', []);
+      if (!w.length && (s.watch || []).length) w = s.watch;
+      w.forEach(x => { const sc = s.scan && s.scan[x.symbol]; if (sc && (!x.at || sc.at >= x.at)) Object.assign(x, { light: sc.light, risk: sc.risk ?? x.risk, at: sc.at }); });
+      store.set('watch', w);
+    } catch (e) { }
+  }
+  $('nform').addEventListener('submit', async e => {
+    e.preventDefault(); settings.syncKey = e.target.syncKey.value.trim(); store.set('settings', settings);
+    if (!canSync()) { $('nMsg').textContent = 'Fyll i både Worker-adress och synk-nyckel.'; return; }
+    $('nMsg').textContent = 'Synkar …';
+    try { await priv('PUT', '/sync', { trades: store.get('journal', []), watch: store.get('watch', []), settings: { cash: settings.cash, riskPct: settings.riskPct }, appUrl: location.origin + location.pathname }); $('nMsg').innerHTML = '<span style="color:var(--up)">Sparat och synkat. Workern ser nu dina affärer och din bevakning.</span>'; }
+    catch (err) { $('nMsg').innerHTML = `<span style="color:var(--dn)">Synken misslyckades: ${esc(err.message)}</span>`; }
+  });
+  $('testNotis').addEventListener('click', async () => {
+    if (!canSync()) { $('nMsg').textContent = 'Spara Worker-adress och synk-nyckel först.'; return; }
+    $('nMsg').textContent = 'Skickar …';
+    try { await priv('POST', '/test'); $('nMsg').innerHTML = '<span style="color:var(--up)">Skickad. Kolla ntfy i telefonen.</span>'; } catch (err) { $('nMsg').innerHTML = `<span style="color:var(--dn)">${esc(err.message)}</span>`; }
+  });
+  $('runNow').addEventListener('click', async () => {
+    if (!canSync()) { $('nMsg').textContent = 'Spara Worker-adress och synk-nyckel först.'; return; }
+    $('nMsg').textContent = 'Kollar …';
+    try { const r = await priv('POST', '/run?mode=intraday'); $('nMsg').innerHTML = `<span style="color:var(--up)">Kollade ${r.checked} öppna affärer och skickade ${r.sent} notiser.</span>`; } catch (err) { $('nMsg').innerHTML = `<span style="color:var(--dn)">${esc(err.message)}</span>`; }
+  });
   $('sform').addEventListener('submit', async e => {
     e.preventDefault(); const f = e.target;
-    settings = { cash: Math.max(0, +f.cash.value || 0), riskPct: Math.min(5, Math.max(0.1, +f.riskPct.value || 1)), worker: f.worker.value.trim() };
-    store.set('settings', settings); memo.clear(); demoTag();
+    settings = Object.assign({}, settings, { cash: Math.max(0, +f.cash.value || 0), riskPct: Math.min(5, Math.max(0.1, +f.riskPct.value || 1)), worker: f.worker.value.trim() });
+    store.set('settings', settings); memo.clear(); demoTag(); sync();
     if (settings.worker) {
       $('sMsg').textContent = 'Sparat. Testar Workern …';
       try { await api('/search?q=volvo'); $('sMsg').innerHTML = '<span style="color:var(--up)">Sparat. Workern svarar.</span>'; }
@@ -286,7 +338,7 @@
   });
 
   function demoTag() { $('demoTag').hidden = !isDemo(); }
-  demoTag();
+  demoTag(); pull();
 
   /* Djuplänk: ?s=VOLV-B.ST */
   const qs = new URLSearchParams(location.search).get('s'); if (qs) analyse(qs, qs);
