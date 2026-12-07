@@ -116,11 +116,13 @@ details.more>summary::after{content:"";width:9px;height:9px;border-right:2px sol
 details.more[open]>summary::after{transform:rotate(-135deg)}
 details.more>summary small{font-weight:500;color:var(--mut);font-size:13px;margin-left:auto}
 details.more>.in{padding:0 0 24px}
-.fig{position:relative;height:250px}.fig svg{position:absolute;inset:0;width:100%;height:100%;touch-action:pan-y;user-select:none}
+.fig{position:relative;height:min(250px,30vh);min-height:180px}.fig svg{position:absolute;inset:0;width:100%;height:100%;touch-action:pan-y;user-select:none}
 .dragzone{position:absolute;top:0;bottom:22px;right:0;width:64px;touch-action:none;cursor:ns-resize}
 .xinfo{position:absolute;top:4px;width:150px;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 8px;font-size:13px;pointer-events:none;box-shadow:0 8px 24px rgba(0,0,0,.08)}
 .xinfo[hidden]{display:none}
-.liveplan .plan{margin-top:4px}
+.lp4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+.lp4 span{display:block;font-size:12px;color:var(--mut)}.lp4 b{display:block;font-size:16px;font-weight:600;line-height:1.3}.lp4 small{display:block;font-size:12px;color:var(--mut)}
+.lpsay{font-size:14px;line-height:1.5;margin:10px 0 0;color:var(--ink)}.lpsay b{font-weight:600;white-space:nowrap}
 .sim{margin-top:10px;border-top:1px solid var(--line);padding-top:8px}.sim summary{cursor:pointer;font-weight:600;color:var(--brandt);font-size:14px}
 .sim input[type=range]{width:100%;accent-color:var(--brand);min-height:36px;border:0;padding:0;background:none}
 .lab{display:block;margin:10px 0 4px}.lab span{display:flex;justify-content:space-between;font-size:14px;color:var(--mut)}.lab b{color:var(--ink)}
@@ -130,7 +132,7 @@ details.more>.in{padding:0 0 24px}
 .labbar{height:10px;border-radius:5px;background:var(--line);position:relative;overflow:hidden}.labbar i{position:absolute;top:0;bottom:0;transition:width .25s}
 .labrow{display:grid;grid-template-columns:100px 1fr 56px;gap:8px;align-items:center;font-size:13px}.labrow b{text-align:right}
 .simout{font-size:14px}
-.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;color:var(--mut);margin-top:8px}
+.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--mut);margin-top:4px}
 .legend span::before{content:"";display:inline-block;width:14px;height:3px;margin-right:6px;vertical-align:middle;background:var(--c)}
 .gauge{display:flex;align-items:center;gap:16px;margin-bottom:12px}
 .gauge .sc{font-size:40px;font-weight:600;line-height:1}

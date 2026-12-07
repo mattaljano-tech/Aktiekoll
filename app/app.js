@@ -156,9 +156,9 @@
 
       <div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px"><h3 style="margin:0">Grafen</h3><div class="btv" id="crange" style="margin:0;flex:0 1 220px"><button aria-pressed="false" data-r="63">3 mån</button><button aria-pressed="false" data-r="126">6 mån</button><button aria-pressed="true" data-r="252">1 år</button></div></div>
         <div class="fig" id="pfig"><svg id="pchart" role="img" aria-label="Kursgraf med glidande medelvärden och planens nivåer"></svg><div class="dragzone" id="dragzone" aria-hidden="true"></div><div class="xinfo" id="xinfo" hidden></div></div>
-        <div class="legend"><span style="--c:var(--ink)">Kurs</span><span style="--c:var(--brandt)">Snitt 50 dagar</span><span style="--c:var(--amb)">Snitt 200 dagar</span><span style="--c:var(--up)">Mål</span><span style="--c:var(--dn)">Stop loss</span></div>
-        <p class="small mut" style="margin:10px 0 6px">Dra i <b style="color:var(--dn)">Stop</b> och <b style="color:var(--up)">Mål</b> till höger i grafen för att testa din egen plan. Tryck på kurvan för att se kursen en viss dag.</p>
-        <div class="liveplan" id="livePlan"></div></div>
+        <div class="legend"><span style="--c:var(--ink)">Kurs</span><span style="--c:var(--brandt)">Snitt 50 d</span><span style="--c:var(--amb)">Snitt 200 d</span></div>
+        <div class="liveplan" id="livePlan"></div>
+        ${store.get('dragged') ? '' : '<p class="small mut" id="dragHint" style="margin:8px 0 0">Dra i Stop eller Mål till höger i grafen för att testa en egen plan. Tryck på kurvan för kursen en viss dag.</p>'}</div>
 
       ${sum('Kontrollistan', `${okN} av ${a.checks.length}`, L !== 'gron', `<ul class="checks">${a.checks.map(c => `<li>${c.ok ? ICON_OK : ICON_NO}<div>${PLAIN[c.id] || c.text}<small>${esc(c.text)}: ${esc(String(c.val).replace(/(\d)\.(\d)/g, '$1,$2'))}</small></div></li>`).join('')}</ul>`)}
 
@@ -254,15 +254,20 @@
     return { R, shares, loss: shares * R * fx, gain: shares * (target - price) * fx, rr: R > 0 ? (target - price) / R : 0, stopPct: stop / price - 1, tgtPct: target / price - 1 };
   }
   function renderLivePlan() {
-    if (!current || !cs || !$('livePlan')) return;
+    if (!current || !$('livePlan')) return;
+    if (!cs || cs.sym !== current.symbol) cs = { sym: current.symbol, range: (cs && cs.range) || 252, stop: current.a.stop, target: current.a.target, cross: null };
     const a = current.a, p = planFor(cs.stop, cs.target), changed = Math.abs(cs.stop - a.stop) > 1e-6 || Math.abs(cs.target - a.target) > 1e-6;
     const rrCls = p.rr >= 2 ? 'up' : p.rr >= 1.5 ? '' : 'dn';
-    $('livePlan').innerHTML = `<div class="plan">
-      <div class="pl stop"><span>Stop loss</span><b class="num">${nf(cs.stop)}</b><small>${pct(p.stopPct)}, max förlust ${kr(p.loss)}</small></div>
-      <div class="pl tgt"><span>Mål</span><b class="num">${nf(cs.target)}</b><small>${pct(p.tgtPct)}, vinst ca ${kr(p.gain)}</small></div>
-      <div class="pl"><span>Risk mot vinst</span><b class="num ${rrCls}">1 : ${nf(p.rr, 1)}</b><small>${p.rr >= 2 ? 'Bra, minst 1:2' : 'Under 1:2, vinsten är för liten mot risken'}</small></div>
-      <div class="pl"><span>Antal aktier</span><b class="num">${p.shares} st</b><small>${kr(p.shares * a.price * (current.fx || 1))}</small></div></div>
-      ${changed ? `<div class="actions" style="margin-top:10px"><button id="lpReset">Återställ appens förslag</button><button class="pri" id="lpUse">Använd min plan</button></div>` : ''}`;
+    const k = a.atr > 0 ? (cs.target - a.price) / a.atr : 0, dd = k * k, hMin = Math.max(3, Math.round(dd * 0.6)), hMax = Math.max(hMin + 1, Math.round(dd * 1.5));
+    const tid = hMax < 10 ? `${hMin}–${hMax} d` : `${Math.max(1, Math.round(hMin / 5))}–${Math.max(2, Math.round(hMax / 5))} v`;
+    const tidLong = hMax < 10 ? `${hMin}–${hMax} handelsdagar` : `${Math.max(1, Math.round(hMin / 5))}–${Math.max(2, Math.round(hMax / 5))} veckor`;
+    $('livePlan').innerHTML = `<div class="lp4">
+      <div><span>Stop</span><b class="num dn">${nf(cs.stop)}</b><small class="num">${pct(p.stopPct)}</small></div>
+      <div><span>Mål</span><b class="num up">${nf(cs.target)}</b><small class="num">${pct(p.tgtPct)}</small></div>
+      <div><span>Risk : vinst</span><b class="num ${rrCls}">1 : ${nf(p.rr, 1)}</b><small>${p.rr >= 2 ? 'bra' : 'för lite'}</small></div>
+      <div><span>Tid</span><b class="num">${tid}</b><small>till målet</small></div></div>
+      <p class="lpsay">Köp ${p.shares} st för ${kr(p.shares * a.price * (current.fx || 1))}. Går det fel förlorar du högst <b class="dn">${kr(p.loss)}</b>, når den målet tjänar du ca <b class="up">${kr(p.gain)}</b>. Räkna med ungefär ${tidLong}. Har den inte nått målet efter ${hMax} handelsdagar säljer du ändå.</p>
+      ${changed ? `<div class="actions" style="margin-top:10px"><button id="lpReset">Återställ</button><button class="pri" id="lpUse">Använd planen</button></div>` : ''}`;
     if (changed) {
       $('lpReset').addEventListener('click', () => { cs.stop = a.stop; cs.target = a.target; buzz(); drawChart(); renderLivePlan(); });
       $('lpUse').addEventListener('click', () => { buzz(); $('journalBtn').click(); });
@@ -307,7 +312,7 @@
     dz.addEventListener('pointerdown', e => {
       const v = fromY(e.clientY), G = cs.geo;
       drag = Math.abs(G.Y(cs.stop) - G.Y(v)) < Math.abs(G.Y(cs.target) - G.Y(v)) ? 'stop' : 'target';
-      dz.setPointerCapture(e.pointerId); buzz(8); e.preventDefault();
+      dz.setPointerCapture(e.pointerId); buzz(8); e.preventDefault(); if (!store.get('dragged')) { store.set('dragged', 1); const hh = $('dragHint'); if (hh) hh.remove(); }
     });
     dz.addEventListener('pointermove', e => {
       if (!drag) return;
