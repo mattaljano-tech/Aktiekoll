@@ -26,6 +26,7 @@
 import '../app/analys.js';
 import { UNIVERSE, MARKETS, NEWS_QUERIES } from './universe.js';
 import { vapidKeys, sendPush } from './webpush.js';
+import { classify, shortName } from './newsrules.js';
 const A = globalThis.Analys;
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
@@ -55,7 +56,7 @@ export default {
         return json({ key: (await vapidKeys(env.DB)).pub });
       }
       /* ----- Privata endpoints, kräver nyckel ----- */
-      if (['/sync', '/test', '/run', '/push/subscribe', '/push/unsubscribe'].includes(url.pathname)) {
+      if (['/sync', '/test', '/run', '/push/subscribe', '/push/unsubscribe', '/alerts'].includes(url.pathname)) {
         if (!env.SYNC_KEY || request.headers.get('X-Key') !== env.SYNC_KEY) return json({ error: 'Fel eller saknad nyckel' }, 401);
         if (!env.DB) return json({ error: 'KV-bindningen DB saknas i Workern' }, 500);
         if (url.pathname === '/sync' && request.method === 'GET') {
@@ -88,14 +89,17 @@ export default {
           await env.DB.put('subs', JSON.stringify(subs));
           return json({ ok: true, devices: subs.length });
         }
+        if (url.pathname === '/alerts') {
+          return json((await env.DB.get('newsAlerts', 'json')) || []);
+        }
         if (url.pathname === '/test' && request.method === 'POST') {
           const state = await env.DB.get('state', 'json');
           await notify(env, { title: 'Aktiekollen är kopplad', msg: 'Testnotis. Härifrån kommer larm om dina affärer och nya köplägen.', prio: 3, tags: ['white_check_mark'], click: state && state.appUrl });
           return json({ ok: true });
         }
         if (url.pathname === '/run' && request.method === 'POST') {
-          const mode = ['evening', 'screen', 'morning'].includes(url.searchParams.get('mode')) ? url.searchParams.get('mode') : 'intraday';
-          const res = mode === 'evening' ? await evening(env, true) : mode === 'screen' ? await screenBatch(env, null, true, 45) : mode === 'morning' ? await morning(env, true) : await intraday(env, true);
+          const mode = ['evening', 'screen', 'morning', 'news'].includes(url.searchParams.get('mode')) ? url.searchParams.get('mode') : 'intraday';
+          const res = mode === 'news' ? await scanNews(env, null, true) : mode === 'evening' ? await evening(env, true) : mode === 'screen' ? await screenBatch(env, null, true, 45) : mode === 'morning' ? await morning(env, true) : await intraday(env, true);
           return json({ ok: true, mode, ...res });
         }
         return json({ error: 'Okänd metod' }, 405);
@@ -243,6 +247,8 @@ async function intraday(env, force) {
     // Morgonbrevet går ut mellan 08:15 och 09:00 på vardagar
     if (!['Sat', 'Sun'].includes(now.weekday) && now.mins >= 8 * 60 + 15 && now.mins < 9 * 60) return morning(env, false);
     // Utanför börstid: gör klart en hel skanning av alla aktier om den senaste är äldre än 6 timmar
+    const newsAt = (await env.DB.get('newsAt', 'json')) || 0;
+    if (Date.now() - newsAt > 30 * 60e3 && now.mins >= 7 * 60 && now.mins < 22 * 60) await scanNews(env, null, false);
     const sweep = (await env.DB.get('sweep', 'json')) || {};
     if (!sweep.lastFull || Date.now() - sweep.lastFull > 6 * 3600e3) return screenBatch(env, null, false, 45);
     return { skipped: 'Börsen är stängd och skanningen är klar' };
@@ -264,8 +270,9 @@ async function intraday(env, force) {
     } catch (e) { /* hoppa över en aktie som inte gick att hämta */ }
   }
   if (trades.length) await env.DB.put('flags', JSON.stringify(flags));
-  const sc = await screenBatch(env, state, false, Math.max(10, 44 - Math.min(trades.length, 15) * 2));
-  return { checked: trades.length, sent: sent + (sc.sent || 0), screened: sc.screened };
+  const nw = await scanNews(env, state, false).catch(() => ({ sent: 0 }));
+  const sc = await screenBatch(env, state, false, Math.max(10, 36 - Math.min(trades.length, 15) * 2));
+  return { checked: trades.length, sent: sent + (sc.sent || 0) + (nw.sent || 0), screened: sc.screened, news: nw.found };
 }
 
 /* ---------- Screener: skannar universumet i omgångar om 20 aktier ---------- */
@@ -409,6 +416,52 @@ async function marketNews() {
     yahooNews('OMX Stockholm', 8), yahooNews('stock market', 6)
   ]);
   return mergeNews(lists, 15);
+}
+
+/* ---------- Viktiga nyheter för dina affärer och din bevakning ---------- */
+const LEVEL_TXT = { 3: 'Mycket viktigt', 2: 'Viktigt', 1: 'Bra att veta' };
+const hashId = s => { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) | 0; return 'n' + (h >>> 0).toString(36); };
+async function scanNews(env, state, force) {
+  state = state || (await env.DB.get('state', 'json')) || { trades: [], watch: [] };
+  const comps = [
+    ...openTrades(state).map(t => ({ key: shortName(t.name), name: t.name, symbol: t.symbol, kind: 'affär' })),
+    ...(state.watch || []).map(w => ({ key: shortName(w.name), name: w.name, symbol: w.symbol, kind: 'bevakning' }))
+  ].filter((c, i, a) => c.key && a.findIndex(x => x.symbol === c.symbol) === i);
+  const cursor = (await env.DB.get('newsCursor', 'json')) || 0;
+  // Bolagsnyheter: dina öppna affärer varje gång, bevakningen 3 åt gången i tur och ordning
+  const owned = comps.filter(c => c.kind === 'affär').slice(0, 4);
+  const watched = comps.filter(c => c.kind !== 'affär');
+  const rot = watched.length ? Array.from({ length: Math.min(3, watched.length) }, (_, i) => watched[(cursor + i) % watched.length]) : [];
+  const lists = await Promise.all([
+    rssFeed('https://www.di.se/rss', 'Dagens industri', 30),
+    yahooNews('OMX Stockholm', 8),
+    ...[...owned, ...rot].map(c => yahooNews(c.name.replace(/\(publ\)/i, '').trim(), 6))
+  ]);
+  await env.DB.put('newsCursor', JSON.stringify(cursor + rot.length));
+  const old = (await env.DB.get('newsAlerts', 'json')) || [];
+  const known = new Set(old.map(x => x.id));
+  const fresh = [];
+  for (const it of lists.flat()) {
+    if (!it || !it.title || (it.time && Date.now() - it.time > 3 * 86400e3)) continue;
+    const id = hashId(it.link || it.title);
+    if (known.has(id)) continue;
+    const c = classify(it, comps);
+    if (!c || (c.level < 2 && !c.company)) continue;
+    known.add(id);
+    fresh.push({ id, title: it.title, link: it.link, source: it.source, time: it.time || Date.now(), level: c.level, levelTxt: LEVEL_TXT[c.level], rule: c.rule, why: c.why, company: c.company ? c.company.name : null, symbol: c.company ? c.company.symbol : null, kind: c.company ? c.company.kind : 'marknad' });
+  }
+  const all = [...fresh, ...old].filter(x => Date.now() - x.time < 5 * 86400e3).sort((a, b) => b.level - a.level || b.time - a.time).slice(0, 40);
+  await env.DB.put('newsAlerts', JSON.stringify(all));
+  await env.DB.put('newsAt', JSON.stringify(Date.now()));
+  // Pushnotis för det viktigaste, högst 4 om dagen
+  const daily = await getDaily(env); daily.newsPushed = daily.newsPushed || 0;
+  let sent = 0;
+  for (const n of fresh.filter(x => x.level >= 3 || (x.level >= 2 && x.kind === 'affär')).slice(0, 2)) {
+    if (daily.newsPushed >= 4) break;
+    try { await notify(env, { title: `${n.levelTxt}: ${n.company || 'Börsen'}`, msg: `${n.title}\n\nVarför det spelar roll: ${n.why}`, prio: n.level >= 3 ? 5 : 4, tags: ['newspaper'], click: state.appUrl ? state.appUrl + '#idag' : undefined }); daily.newsPushed++; sent++; } catch (e) { }
+  }
+  if (sent) await env.DB.put('daily', JSON.stringify(daily));
+  return { found: fresh.length, sent };
 }
 
 /* ---------- Morgonbrev ---------- */

@@ -580,8 +580,35 @@
     else { $('wipe').dataset.sure = 1; $('wipe').textContent = 'Tryck igen för att radera allt'; }
   });
 
+  /* ---------- Viktiga nyheter ---------- */
+  let alerts = [];
+  async function loadAlerts() {
+    if (!canSync()) return;
+    try { alerts = await priv('GET', '/alerts'); } catch (e) { return; }
+    renderAlerts();
+  }
+  function renderAlerts() {
+    const seen = new Set(store.get('seenNews', [])), unseen = alerts.filter(a => !seen.has(a.id));
+    $('tabBadge').hidden = !unseen.length; $('tabBadge').textContent = unseen.length > 9 ? '9+' : unseen.length;
+    const show = unseen.length ? unseen : [];
+    $('newsCard').hidden = !show.length;
+    if (show.length) $('newsCard').innerHTML = `<h3>Viktigt just nu</h3>${show.slice(0, 5).map(a => `<div class="nitem"><div class="small mut"><span class="lvl l${a.level}">${esc(a.levelTxt)}</span>${esc(a.company || 'Börsen')} · ${esc(a.source || '')} · ${ago(a.time)}</div><a href="${esc(a.link)}" target="_blank" rel="noopener">${esc(a.title)}</a><div class="why"><b>Varför det spelar roll:</b> ${esc(a.why)}</div></div>`).join('')}<button id="newsRead" style="width:100%;margin-top:10px">Markera som läst</button>`;
+    if (show.length) $('newsRead').addEventListener('click', () => { store.set('seenNews', [...new Set([...seen, ...alerts.map(a => a.id)])].slice(-300)); renderAlerts(); });
+    // Mycket viktigt som du inte sett: poppa upp
+    const popped = new Set(store.get('poppedNews', []));
+    const big = unseen.find(a => a.level >= 3 && !popped.has(a.id));
+    if (big && !$('newsDlg').open) {
+      $('newsDlgIn').innerHTML = `<div class="small mut"><span class="lvl l3">${esc(big.levelTxt)}</span>${esc(big.company || 'Börsen')}</div><h3 style="margin:8px 0">${esc(big.title)}</h3><div class="why" style="font-size:15px;padding:10px 12px;border-radius:12px;background:var(--zone)"><b>Varför det spelar roll:</b> ${esc(big.why)}</div>`;
+      $('newsDlgLink').href = big.link;
+      store.set('poppedNews', [...popped, big.id].slice(-200));
+      try { $('newsDlg').showModal(); } catch (e) { }
+    }
+  }
+  $('newsDlgClose').addEventListener('click', () => $('newsDlg').close());
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) loadAlerts(); });
+
   function demoTag() { $('demoTag').hidden = !isDemo(); }
-  demoTag(); pull();
+  demoTag(); pull(); loadAlerts();
 
   /* Djuplänk: ?s=VOLV-B.ST */
   const qs = new URLSearchParams(location.search).get('s');
