@@ -1,5 +1,5 @@
 /* Aktiekollen service worker: appens skal fungerar offline, kursdata hämtas alltid färskt */
-const CACHE = 'aktiekollen-v10';
+const CACHE = 'aktiekollen-v11';
 const SHELL = ['./', 'index.html', 'app.js', 'analys.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'];
 const API = /^\/(search|chart|market|news|sync|test|run)\b/;
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); self.skipWaiting(); });

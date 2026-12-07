@@ -67,6 +67,7 @@
     try { history.replaceState(null, '', '#' + v + location.search.replace(/^.*/, '')); } catch (e) { }
   }
   document.querySelector('.tabs').addEventListener('click', e => { const b = e.target.closest('button'); if (b) show(b.dataset.v); });
+  document.querySelector('.gear').addEventListener('click', () => show('installningar'));
 
   /* ---------- Sök ---------- */
   let tmr, lastQ = '';
@@ -124,37 +125,53 @@
     const segCol = i => i < 3 ? css('--up') : i < 6 ? css('--amb') : css('--dn');
     const partLab = { volatilitet: 'Volatilitet', drawdown: 'Största fall', beta: 'Beta', likviditet: 'Likviditet' };
 
+    const PLAIN = { trend: 'Går uppåt sedan länge', liq: 'Tillräckligt många handlar aktien', pull: 'Har tagit en paus, inte för dyr just nu', rsi: 'Inte överhettad', turn: 'Har vänt upp igen', rr: 'Har plats att stiga minst dubbelt så mycket som risken', risk: 'Inte för riskabel', market: 'Börsen i stort mår bra', rs: 'Starkare än börsen senaste 3 månaderna' };
+    const okN = a.checks.filter(c => c.ok).length, missing = a.checks.filter(c => !c.ok).map(c => (PLAIN[c.id] || c.text).toLowerCase());
+    const L = a.verdict.light, stampTxt = { gron: 'Köpläge', gul: 'Bevaka', rod: 'Avstå' }[L] || 'Bevaka';
+    const gain = a.position.shares * (a.target - a.price) * (current.fx || 1);
+    const say = L === 'gron'
+      ? `Köp <b>${a.position.shares} st</b> för ${kr(a.position.value)}. Sälj om den faller till <b>${p(a.stop)}</b>, då förlorar du högst ${kr(a.position.maxLoss)}. Ta hem vinst vid <b>${p(a.target)}</b>, ungefär +${kr(gain)}. Räkna med ${holdTxt}.`
+      : L === 'gul'
+        ? `Vänta. Det här saknas: ${esc(missing.join(', '))}. Lägg aktien på bevakning, så säger appen till när allt stämmer.`
+        : `Låt bli just nu. ${esc(a.verdict.text)}`;
+    const sum = (t, small, open, inner, id) => `<details class="more"${open ? ' open' : ''}${id ? ` id="${id}"` : ''}><summary>${t}${small ? `<small>${small}</small>` : ''}</summary><div class="in">${inner}</div></details>`;
+
     $('out').innerHTML = `
       <div class="qhead"><div><h2>${esc(name)}</h2><span class="small mut">${esc(symbol)}${isDemo() ? ' · påhittad exempeldata' : ''}</span></div>
-        <div class="qprice"><b class="num">${p(a.price)}</b><span class="num" style="color:${a.chg1d >= 0 ? 'var(--up)' : 'var(--dn)'}">${pct(a.chg1d, 2)} idag</span> <span class="small mut num">${pct(a.chg1y, 0)} på ett år</span></div></div>
+        <div class="qprice"><b class="num">${p(a.price)}</b><span class="num small" style="color:${a.chg1d >= 0 ? 'var(--up)' : 'var(--dn)'}">${pct(a.chg1d, 2)} idag</span> <span class="small mut num">${pct(a.chg1y, 0)} på ett år</span></div></div>
 
-      <div class="card verdict ${a.verdict.light}"><div class="light"><i></i></div><div><h2>${a.verdict.title}</h2><p>${a.verdict.text}</p></div></div>
-
-      <div class="card"><h3>Planen om du köper</h3>
-        <div class="plan">
-          <div class="pl"><span>Köp runt</span><b class="num">${p(a.price)}</b><small>Lägg en limitorder</small></div>
-          <div class="pl stop"><span>Stop loss</span><b class="num">${p(a.stop)}</b><small>${a.stopWhy}, ${pct(a.stop / a.price - 1)}</small></div>
-          <div class="pl tgt"><span>Mål 1 (2R) – sälj hälften</span><b class="num">${p(a.target)}</b><small>${pct(a.target / a.price - 1)}</small></div>
-          <div class="pl tgt"><span>Mål 2 (3R) – resten</span><b class="num">${p(a.target2)}</b><small>${pct(a.target2 / a.price - 1)}</small></div>
-          <div class="pl"><span>Antal aktier${a.position.test ? ' (testläge)' : ''}</span><b class="num">${a.position.shares.toLocaleString('sv-SE')} st</b><small>${kr(a.position.value)}${a.position.test ? `, max förlust ${kr(a.position.maxLoss)}. Kassan under 5 000 kr: köp det som ryms och lär dig processen` : a.position.capped ? ', begränsat till 15 % av kassan' : ''}</small></div>
-          <div class="pl"><span>Hålltid</span><b>${holdTxt}</b><small>Sälj om målet inte nåtts efter ${a.hold.timeStop} handelsdagar</small></div>
-        </div>
-        <ol class="steps small">
-          <li>Lägg stop loss på <b class="num">${p(a.stop)}</b> direkt när köpet gått igenom. Max förlust blir då <b class="num">${kr(a.position.maxLoss)}</b>.</li>
-          <li>När kursen når <b class="num">${p(a.price + a.R)}</b> (+1R): flytta stop loss till köppriset. Då kan affären inte längre gå med förlust.</li>
-          <li>Vid <b class="num">${p(a.target)}</b>: sälj halva innehavet. Låt resten löpa mot ${p(a.target2)} med stop loss ${nf(2 * a.atr)} ${cur} (2 × ATR) under högsta stängningskurs.</li>
-          <li>Flytta aldrig stop loss nedåt.</li>
-        </ol>
+      <div class="verdict ${L}">
+        <div class="vt"><h2>${L === 'gron' ? 'Köpläge' : L === 'gul' ? 'Inte riktigt än' : 'Avstå'}</h2><span class="stamp ${L}">${okN} av ${a.checks.length} villkor</span></div>
+        <div class="say">${say}</div>
+        <div class="actions"><button id="watchBtn">${inWatch ? 'Sluta bevaka' : 'Bevaka'}</button><button class="pri" id="journalBtn">Jag har köpt</button></div>
       </div>
 
       <div class="card"><h3>Senaste året</h3><div class="fig"><svg id="pchart" role="img" aria-label="Kursgraf med glidande medelvärden och planens nivåer"></svg></div>
-        <div class="legend"><span style="--c:var(--ink)">Kurs</span><span style="--c:var(--cobt)">MA50</span><span style="--c:var(--amb)">MA200</span><span style="--c:var(--up)">Mål</span><span style="--c:var(--dn)">Stop loss</span></div></div>
+        <div class="legend"><span style="--c:var(--ink)">Kurs</span><span style="--c:var(--brandt)">Snitt 50 dagar</span><span style="--c:var(--amb)">Snitt 200 dagar</span><span style="--c:var(--up)">Mål</span><span style="--c:var(--dn)">Stop loss</span></div></div>
 
-      <div class="card"><h3>Riskbetyg</h3>
+      ${sum('Kontrollistan', `${okN} av ${a.checks.length}`, L !== 'gron', `<ul class="checks">${a.checks.map(c => `<li>${c.ok ? ICON_OK : ICON_NO}<div>${PLAIN[c.id] || c.text}<small>${esc(c.text)}: ${esc(String(c.val).replace(/(\d)\.(\d)/g, '$1,$2'))}</small></div></li>`).join('')}</ul>`)}
+
+      ${sum('Planen steg för steg', '', false, `
+        <div class="plan">
+          <div class="pl"><span>Köp runt</span><b class="num">${p(a.price)}</b><small>Lägg en limitorder</small></div>
+          <div class="pl stop"><span>Stop loss</span><b class="num">${p(a.stop)}</b><small>${a.stopWhy}, ${pct(a.stop / a.price - 1)}</small></div>
+          <div class="pl tgt"><span>Mål 1, sälj hälften</span><b class="num">${p(a.target)}</b><small>${pct(a.target / a.price - 1)}</small></div>
+          <div class="pl tgt"><span>Mål 2, resten</span><b class="num">${p(a.target2)}</b><small>${pct(a.target2 / a.price - 1)}</small></div>
+          <div class="pl"><span>Antal aktier${a.position.test ? ' (testläge)' : ''}</span><b class="num">${a.position.shares.toLocaleString('sv-SE')} st</b><small>${kr(a.position.value)}${a.position.test ? ', kassan under 5 000 kr' : a.position.capped ? ', max 15 % av kassan' : ''}</small></div>
+          <div class="pl"><span>Hålltid</span><b>${holdTxt}</b><small>Sälj efter ${a.hold.timeStop} handelsdagar om målet inte nåtts</small></div>
+        </div>
+        <ol class="steps small">
+          <li>Lägg stop loss på <b class="num">${p(a.stop)}</b> direkt när köpet gått igenom. Max förlust blir ${kr(a.position.maxLoss)}.</li>
+          <li>När kursen når <b class="num">${p(a.price + a.R)}</b>: flytta stop loss till köppriset. Då kan du inte längre förlora på affären.</li>
+          <li>Vid <b class="num">${p(a.target)}</b>: sälj hälften. Låt resten löpa mot ${p(a.target2)}.</li>
+          <li>Flytta aldrig stop loss nedåt.</li>
+        </ol>`)}
+
+      ${sum('Riskbetyg', `${a.risk.score} av 10, ${a.risk.level.toLowerCase()}`, false, `
         <div class="gauge"><div class="sc num">${a.risk.score}<span class="small mut">/10</span></div><div style="flex:1"><div class="segs">${Array.from({ length: 10 }, (_, i) => `<i style="${i < a.risk.score ? 'background:' + segCol(i) : ''}"></i>`).join('')}</div><div class="small mut" style="margin-top:6px">${a.risk.level} risk</div></div></div>
         <div class="bars">${Object.entries(a.risk.parts).map(([k, v]) => `<div class="bar"><span>${partLab[k]}</span><div class="t"><i style="width:${v * 10}%;background:${v < 3.5 ? 'var(--up)' : v < 6.5 ? 'var(--amb)' : 'var(--dn)'}"></i></div><span class="num small">${nf(v, 0)}</span></div>`).join('')}</div>
         <div class="kv">
-          <div><span>Volatilitet (1 år)</span><b class="num">${nf(a.vol * 100, 0)} %</b></div>
+          <div><span>Svängningar (1 år)</span><b class="num">${nf(a.vol * 100, 0)} %</b></div>
           <div><span>Största fall (3 år)</span><b class="num">−${nf(a.mdd * 100, 0)} %</b></div>
           <div><span>Beta mot OMXS30</span><b class="num">${a.beta == null ? '–' : nf(a.beta, 2)}</b></div>
           <div><span>Omsättning</span><b class="num">${Analys.fmtMkr(a.turnover)}</b></div>
@@ -162,35 +179,29 @@
           <div><span>ATR (14)</span><b class="num">${nf(a.atr)} ${cur}</b></div>
           <div><span>52 v högsta</span><b class="num">${nf(a.hi52)}</b></div>
           <div><span>52 v lägsta</span><b class="num">${nf(a.lo52)}</b></div>
-        </div></div>
+        </div>`)}
 
-      <div class="card"><h3>Swing-upplägget, villkor för villkor</h3>
-        <ul class="checks">${a.checks.map(c => `<li>${c.ok ? ICON_OK : ICON_NO}<div>${c.text}${c.must ? ' <span class="small mut">(krav)</span>' : ''}<small class="num">${esc(String(c.val).replace(/(\d)\.(\d)/g, '$1,$2'))}</small></div></li>`).join('')}</ul></div>
+      ${sum('Backtest', 'Hur reglerna hade gått här', false, `<div class="btv" id="btv"><button aria-pressed="true" data-v="alla">Alla villkor</button><button aria-pressed="false" data-v="grund">Grundupplägget</button></div><div id="btOut"></div>`, 'btBox')}
 
-      <div class="card"><h3>Backtest: hur hade reglerna gått här?</h3>
-        <div class="btv" id="btv"><button aria-pressed="true" data-v="alla">Alla villkor</button><button aria-pressed="false" data-v="grund">Grundupplägget</button></div>
-        <div id="btOut"></div></div>
+      ${sum('Din portfölj om du köper', '', false, `<div id="pfImpact"></div>`)}
 
-      <div class="card"><h3>Om du köper: din portfölj</h3><div id="pfImpact"></div></div>
+      ${sum('Nyheter om bolaget', '', false, `<ul class="news" id="coNews"><li class="mut">${isDemo() ? 'Nyheter visas när Workern är kopplad.' : 'Hämtar …'}</li></ul>`)}
 
-      <div class="card"><h3>Nyheter om bolaget</h3><ul class="news" id="coNews"><li class="mut">${isDemo() ? 'Nyheter visas när Workern är kopplad.' : 'Hämtar …'}</li></ul></div>
-
-      <div class="card fund"><h3>Din fundamentala koll</h3>
+      <details class="more fund"><summary>Din fundamentala koll<small id="fundSum"></small></summary><div class="in">
         <p class="small mut" style="margin:0 0 4px">Appen ser bara kurser. Kontrollera nyckeltalen hos din mäklare och bocka av. Sparas per aktie.</p>
         ${FUND.map((t, i) => `<label><input type="checkbox" data-f="${i}" ${fundChecks.includes(i) ? 'checked' : ''}><span>${t}</span></label>`).join('')}
-        <p class="small" id="fundMsg" style="margin:6px 0 0"></p></div>
-
-      <div class="actions"><button id="watchBtn">${inWatch ? 'Ta bort från bevakning' : 'Lägg till bevakning'}</button><button class="pri" id="journalBtn">Jag köpte – spara i journal</button></div>`;
+        <p class="small" id="fundMsg" style="margin:6px 0 0"></p></div></details>`;
 
     drawChart();
     renderBacktest('alla');
+    $('btBox').addEventListener('toggle', () => { const b = $('btv').querySelector('[aria-pressed=true]'); renderBacktest(b ? b.dataset.v : 'alla'); });
     $('btv').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; $('btv').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); renderBacktest(b.dataset.v); });
     $('pfImpact').innerHTML = portfolioHtml(Analys.portfolio(store.get('journal', []), settings.cash, { name: name + ' (nytt köp)', entry: a.price, stop: a.stop, shares: a.position.shares, fx: current.fx, sector: current.sector }), true);
     if (!isDemo()) {
       const q = name.replace(/\(publ\)|\b(AB|ASA|Oyj|plc|Ltd|Inc\.?|Corporation|Corp\.?|ser\. [A-C]|Series [A-C])\b/gi, '').replace(/\s+/g, ' ').trim();
       api('/news?q=' + encodeURIComponent(q + ' aktie')).then(list => { if (current && current.symbol === symbol) $('coNews').innerHTML = newsHtml(list, 'Inga nyheter senaste veckan.'); }).catch(() => { $('coNews').innerHTML = '<li class="mut">Kunde inte hämta nyheter.</li>'; });
     }
-    const fundUpd = () => { const n = store.get('fund_' + symbol, []).length; $('fundMsg').innerHTML = n === FUND.length ? '<span style="color:var(--up)">Fundamentan är kontrollerad.</span>' : `<span style="color:var(--amb)">${FUND.length - n} punkter kvar att kontrollera innan köp.</span>`; };
+    const fundUpd = () => { const n = store.get('fund_' + symbol, []).length; $('fundSum').textContent = `${n} av ${FUND.length}`; $('fundMsg').innerHTML = n === FUND.length ? '<span style="color:var(--up)">Fundamentan är kontrollerad.</span>' : `<span style="color:var(--amb)">${FUND.length - n} punkter kvar att kontrollera innan köp.</span>`; };
     fundUpd();
     document.querySelector('.fund').addEventListener('change', e => {
       const i = +e.target.dataset.f; let f = store.get('fund_' + symbol, []);
@@ -320,11 +331,53 @@
     const maxP = maxPrice(), before = cands.length;
     cands = cands.filter(c => c.price <= maxP);
     $('cLimit').textContent = `Visar aktier som kostar högst ${kr(maxP)} styck, så att de ryms i din kassa på ${kr(settings.cash)}${settings.cash < 5000 ? '' : ' (15 % per aktie)'}.${before > cands.length ? ` ${before - cands.length} dyrare dolda.` : ''} Ändra kassan under Inställningar.`;
-    $('mCand').innerHTML = cands.length ? cands.map(c => `<li><button data-s="${esc(c.sym)}" data-n="${esc(c.name)}"><span><b>${esc(c.name)}</b><br><span class="small mut num">${nf(c.price)} · <span class="${c.chg1d >= 0 ? 'up' : 'dn'}">${c.chg1d >= 0 ? '+' : ''}${nf(c.chg1d * 100, 1)} %</span> · risk ${esc(c.risk)}/10</span></span><span class="score">${esc(c.score)}<span class="small mut"> p</span></span><span class="chips"><span class="badge ${c.light === 'gron' ? 'gron' : c.light === 'rod' ? 'rod' : 'gul'}">${c.light === 'gron' ? 'Köpläge' : c.light === 'rod' ? 'Avstå' : 'Bevaka'}</span>${c.reasons.map(r => `<span class="chip">${esc(r)}</span>`).join('')}</span>${c.light !== 'gron' && c.missing && c.missing.length ? `<span class="small mut" style="grid-column:1/-1">Saknas för köpläge: ${esc(c.missing.join(', '))}</span>` : c.light === 'gron' ? '<span class="small up" style="grid-column:1/-1">Alla villkor uppfyllda. Öppna analysen och kontrollera fundamentan.</span>' : ''}</button></li>`).join('')
+    const why = c => c.light === 'gron' ? 'Alla villkor uppfyllda' : c.missing && c.missing.length ? 'Saknas: ' + c.missing.slice(0, 2).join(', ') + (c.missing.length > 2 ? ` +${c.missing.length - 2}` : '') : (c.reasons[0] || '');
+    $('mCand').innerHTML = cands.length ? cands.slice(0, f === 'allt' ? 300 : 20).map(c => `<li><button data-s="${esc(c.sym)}" data-n="${esc(c.name)}"><span class="nmr">${esc(c.name.replace(/ \(publ\)| AB$|Aktiebolaget /g, ''))}</span><span class="rt num"><b style="font-weight:700">${nf(c.price)}</b></span><span class="chips"><span class="badge ${c.light === 'gron' ? 'gron' : c.light === 'rod' ? 'rod' : 'gul'}">${c.light === 'gron' ? 'Köpläge' : c.light === 'rod' ? 'Avstå' : 'Bevaka'}</span><span class="chip">${esc(why(c))}</span></span><span></span></button></li>`).join('')
       : `<li class="mut small">${f === 'kop' ? 'Inga aktier i din prisklass har grönt köpläge just nu. Det är normalt: reglerna är strikta, och då är det rätt att vänta.' : isDemo() ? '' : 'Inget sticker ut just nu, eller så har screenern inte hunnit skanna än. Den går igenom 20 aktier var 15:e minut under börsdagen.'}</li>`;
     const mv = arr => (arr || []).map(x => `<li><button data-s="${esc(x.sym)}" data-n="${esc(x.name)}">${esc(x.name)}</button><span class="num ${x.chg1d >= 0 ? 'up' : 'dn'}">${x.chg1d >= 0 ? '+' : ''}${nf(x.chg1d * 100, 1)} %</span></li>`).join('') || '<li class="mut">–</li>';
     $('mUp').innerHTML = mv(m.up); $('mDn').innerHTML = mv(m.down);
+    renderHero(m); renderKpi();
   }
+
+  /* ---------- Dagens chans ---------- */
+  let heroSym = null;
+  async function renderHero(m) {
+    const maxP = maxPrice();
+    const buys = (m.buys || []).filter(c => c.price <= maxP), cands = (m.candidates || []).filter(c => c.price <= maxP);
+    const pick = buys[0] || cands[0];
+    const el = $('hero');
+    if (!pick) { el.innerHTML = `<div class="k">Dagens chans</div><div class="nm"><b>Inget läge just nu</b></div><p>Ingen aktie i din prisklass sticker ut. Det är helt normalt, och att vänta är också en del av planen. Screenern letar vidare under dagen.</p>`; return; }
+    if (heroSym === pick.sym && el.dataset.ok) return;
+    heroSym = pick.sym;
+    try {
+      const [d, idx] = await Promise.all([chart(pick.sym), indexSeries()]);
+      const fx = await fxRate(d.currency);
+      const a = Analys.analyze(d, idx, { cash: settings.cash, riskPct: settings.riskPct, fx });
+      const okN = a.checks.filter(c => c.ok).length, buy = a.verdict.light === 'gron';
+      const c = d.c.filter(x => x != null).slice(-60), lo = Math.min(...c, a.stop), hi = Math.max(...c, a.target), Y = v => 64 - (v - lo) / ((hi - lo) || 1) * 60, X = i => i / (c.length - 1) * 300;
+      el.innerHTML = `<div class="k">${buy ? 'Dagens chans' : 'Närmast ett köpläge'}</div>
+        <div class="nm"><b>${esc(pick.name.replace(/ \(publ\)| AB$|Aktiebolaget /g, ''))}</b><span class="num">${nf(a.price)} kr</span></div>
+        <svg viewBox="0 0 300 68" preserveAspectRatio="none" aria-hidden="true"><line x1="0" x2="300" y1="${Y(a.target)}" y2="${Y(a.target)}" stroke="#f5c542" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/><line x1="0" x2="300" y1="${Y(a.stop)}" y2="${Y(a.stop)}" stroke="#ff9e9e" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/><path d="${c.map((v, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join('')}" fill="none" stroke="#fff" stroke-width="2.5" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>
+        <div class="ch">${buy ? '<span class="gold">Köpläge</span>' : '<span>Bevaka</span>'}<span>${okN} av ${a.checks.length} villkor</span><span>Max förlust ${kr(a.position.maxLoss)}</span></div>
+        <button id="heroBtn">${buy ? 'Se planen' : 'Se vad som saknas'}</button>`;
+      el.dataset.ok = 1;
+      $('heroBtn').addEventListener('click', () => { $('q').value = pick.name; analyse(pick.sym, pick.name); });
+    } catch (e) { el.innerHTML = `<div class="k">Dagens chans</div><div class="nm"><b>${esc(pick.name)}</b></div><p>Kunde inte hämta kursen just nu.</p>`; }
+  }
+
+  /* ---------- Utvecklingsrutan: följer du planen? ---------- */
+  function kpiHtml() {
+    const j = store.get('journal', []), closed = j.filter(t => t.exit != null), open = j.length - closed.length;
+    const rs = closed.map(t => (t.exit - t.entry) / (t.entry - (t.stop0 ?? t.stop)));
+    const followed = rs.filter(r => r >= -1.15).length;
+    const pctF = closed.length ? followed / closed.length : 0;
+    const avgR = rs.length ? rs.reduce((s, x) => s + x, 0) / rs.length : null;
+    const C = 2 * Math.PI * 17;
+    return `<div class="kpi"><svg viewBox="0 0 42 42" aria-hidden="true"><circle cx="21" cy="21" r="17" fill="none" stroke="var(--line)" stroke-width="4"/><circle cx="21" cy="21" r="17" fill="none" stroke="var(--brandt)" stroke-width="4" stroke-linecap="round" stroke-dasharray="${(pctF * C).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 21 21)"/><text x="21" y="24" text-anchor="middle" font-size="9" font-weight="800" fill="currentColor" font-family="Plus Jakarta Sans,system-ui">${closed.length ? Math.round(pctF * 100) + '%' : '–'}</text></svg>
+      <div style="flex:1"><div class="small mut">Följt planen</div><div style="font-weight:700;font-size:16px">${closed.length ? `${followed} av ${closed.length} affärer` : 'Din första affär startar ringen'}</div>
+      <div class="s"><div><b class="num">${open}</b><span>öppna affärer</span></div><div><b class="num ${avgR == null ? '' : avgR >= 0 ? 'up' : 'dn'}">${avgR == null ? '–' : (avgR >= 0 ? '+' : '') + nf(avgR, 1) + 'R'}</b><span>snitt per affär</span></div></div></div></div>`;
+  }
+  function renderKpi() { const h = kpiHtml(); if ($('kpiCard')) $('kpiCard').innerHTML = h; if ($('kpiCard2')) $('kpiCard2').innerHTML = h; }
   $('scanNow').addEventListener('click', async () => {
     if (!canSync()) { $('cCount').textContent = 'Spara synk-nyckeln under Inställningar först.'; return; }
     const b = $('scanNow'); b.disabled = true; b.textContent = 'Skannar …';
@@ -357,6 +410,7 @@
   /* ---------- Journal ---------- */
   let closing = null;
   function renderJournal() {
+    renderKpi();
     const j = store.get('journal', []), st = Analys.journalStats(j);
     $('jstats').innerHTML = `<div><b class="num">${st.count}</b><span>Stängda affärer (${st.open} öppna)</span></div><div><b class="num">${st.winRate == null ? '–' : nf(st.winRate * 100, 0) + ' %'}</b><span>Andel vinster</span></div><div><b class="num" style="color:${(st.avgR || 0) >= 0 ? 'var(--up)' : 'var(--dn)'}">${st.avgR == null ? '–' : (st.avgR >= 0 ? '+' : '') + nf(st.avgR, 2) + ' R'}</b><span>Snitt per affär</span></div><div><b class="num">${kr(st.totalKr)}</b><span>Resultat totalt</span></div>`;
     $('jlist').innerHTML = j.length ? j.map(t => {
