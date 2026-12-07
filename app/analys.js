@@ -117,10 +117,12 @@
     const resist = pv.highs.filter(x => x.p > price * 1.005).sort((x, y) => x.p - y.p)[0];
 
     /* Stop loss: under närmaste stöd om det ligger 1–3 ATR bort, annars 2 ATR */
-    let stop = price - 2 * atrNow, stopWhy = '2 × ATR under kursen';
+    let stop = price - 2 * atrNow, stopWhy = '2 × ATR under kursen', supportFar = false;
     if (support) {
       const s = support.p - 0.25 * atrNow;
       if (price - s >= 1 * atrNow && price - s <= 3 * atrNow) { stop = s; stopWhy = 'strax under närmaste stöd'; }
+      // Ligger närmaste stöd mer än 3,5 ATR bort är rekylen spretig
+      supportFar = (price - support.p) / atrNow > 3.5;
     }
     const R = price - stop;
     const target = price + 2 * R;
@@ -136,32 +138,50 @@
     const risk = riskScore({ vol, mdd, beta: b, turnover });
 
     /* Marknaden: OMXS30 över sitt MA200? Och är aktien starkare än index? */
-    let marketUp = null, rs3m = null, idxTxt = 'Ingen indexdata';
+    /* Marknaden: index över stigande MA50, eller över stigande MA200 utan att vara i fritt fall.
+       Relativ styrka: starkare än index senaste 3 mån, och har fallit mindre än index under rekylen. */
+    let marketUp = null, rs3m = null, idxTxt = 'Ingen indexdata', pullRel = null, pullTxt = 'Ingen indexdata';
     if (idx) {
-      const ic = clean(idx).c;
-      if (ic.length >= 210) {
-        const im200 = last(sma(ic, 200));
-        marketUp = last(ic) > im200;
-        idxTxt = `OMXS30 ${((last(ic) / im200 - 1) * 100).toFixed(1).replace('.', ',')} % från MA200`;
-        if (n > 63 && ic.length > 63) rs3m = (price / c[n - 64]) / (last(ic) / ic[ic.length - 64]) - 1;
+      const ic = clean(idx).c, m = ic.length;
+      if (m >= 210) {
+        const i50 = sma(ic, 50), i200 = sma(ic, 200), L = last(ic);
+        const up50 = L > i50[m - 1] && i50[m - 1] > i50[m - 11];
+        const up200 = L > i200[m - 1] && i200[m - 1] > i200[m - 21];
+        const fall10 = L / ic[m - 11] - 1;
+        marketUp = up50 || (up200 && fall10 > -0.04);
+        idxTxt = `OMXS30 ${((L / i50[m - 1] - 1) * 100).toFixed(1).replace('.', ',')} % från MA50 (${i50[m - 1] > i50[m - 11] ? 'stigande' : 'fallande'}), ${((L / i200[m - 1] - 1) * 100).toFixed(1).replace('.', ',')} % från MA200`;
+        if (n > 63) rs3m = (price / c[n - 64]) / (L / ic[m - 64]) - 1;
+        // Rekylen: från högsta stängning senaste 20 dagarna till nu, aktien mot index
+        const sDD = price / Math.max(...c.slice(-20)) - 1, iDD = L / Math.max(...ic.slice(-20)) - 1;
+        pullRel = sDD - iDD;
+        pullTxt = `Aktien ${(sDD * 100).toFixed(1).replace('.', ',')} %, index ${(iDD * 100).toFixed(1).replace('.', ',')} % från 20-dagarstoppen`;
       }
     }
+    /* Händelser: rapport och X-dag (från Yahoo, om de finns) */
+    const ev = opts.events || {}, nowMs = opts.now || Date.now();
+    const daysTo = t => t ? Math.round((t - nowMs) / 86400e3) : null;
+    const dRep = daysTo(ev.earnings), dDiv = daysTo(ev.exDiv);
+    const reportSoon = dRep != null && dRep >= -1 && dRep <= 14;
+    const divSoon = dDiv != null && dDiv >= 0 && dDiv <= 14;
 
     const checks = [
       { id: 'trend', ok: price > ma200 && ma200 > ma200Prev, must: true, text: 'Upptrend: kursen över ett stigande MA200', val: `MA200 ${ma200.toFixed(2)}, ${ma200 > ma200Prev ? 'stigande' : 'fallande'}` },
-      { id: 'liq', ok: turnover >= 1e6, must: true, text: 'Tillräcklig likviditet: minst 1 Mkr per dag', val: fmtMkr(turnover) },
+      { id: 'liq', ok: turnover >= 10e6, must: true, text: 'Tillräcklig likviditet: minst 10 Mkr per dag', val: fmtMkr(turnover) },
       { id: 'pull', ok: price >= ma50 * 0.97 && price <= ma50 * 1.06, text: 'Nära MA50 (köpläge efter rekyl, inte utdragen)', val: `${((price / ma50 - 1) * 100).toFixed(1)} % från MA50` },
       { id: 'rsi', ok: rsiNow >= 35 && rsiNow <= 65, text: 'RSI mellan 35 och 65 (inte överköpt)', val: `RSI ${rsiNow.toFixed(0)}` },
       { id: 'turn', ok: price > c[n - 4], text: 'Har vänt upp de senaste dagarna', val: `${((price / c[n - 4] - 1) * 100).toFixed(1)} % på 3 dagar` },
       { id: 'rr', ok: rrToRes >= 2, text: 'Minst 2R upp till närmaste motstånd', val: resistance ? `${rrToRes.toFixed(1)} R till ${resistance.toFixed(2)}` : 'Inget motstånd i närheten' },
       { id: 'risk', ok: risk.score <= 7, text: 'Riskbetyg högst 7', val: `${risk.score} / 10` },
-      { id: 'market', ok: marketUp !== false, text: 'Börsen i upptrend: OMXS30 över sitt MA200', val: idxTxt },
-      { id: 'rs', ok: rs3m == null || rs3m > 0, text: 'Starkare än börsen senaste 3 månaderna', val: rs3m == null ? 'Ingen indexdata' : `${rs3m >= 0 ? '+' : ''}${(rs3m * 100).toFixed(1).replace('.', ',')} % jämfört med OMXS30` }
+      { id: 'market', ok: marketUp !== false, text: 'Börsen i upptrend: index över stigande MA50, eller över stigande MA200 utan fritt fall', val: idxTxt },
+      { id: 'rs', ok: rs3m == null || rs3m > 0, text: 'Starkare än börsen senaste 3 månaderna', val: rs3m == null ? 'Ingen indexdata' : `${rs3m >= 0 ? '+' : ''}${(rs3m * 100).toFixed(1).replace('.', ',')} % jämfört med OMXS30` },
+      { id: 'rsPull', ok: pullRel == null || pullRel >= -0.03, text: 'Har fallit mindre än börsen under rekylen', val: pullTxt },
+      { id: 'report', ok: !reportSoon, text: 'Ingen rapport de närmaste två veckorna', val: dRep == null ? 'Rapportdatum okänt, kontrollera hos Avanza' : dRep < 0 ? 'Rapport nyss' : `Rapport om ${dRep} dagar (${new Date(ev.earnings).toLocaleDateString('sv-SE')})` }
     ];
     const mustOk = checks.filter(x => x.must).every(x => x.ok);
     const okCount = checks.filter(x => x.ok).length;
     let verdict;
     if (!mustOk || risk.score >= 9) verdict = { light: 'rod', title: 'Avstå enligt reglerna', text: !checks[0].ok ? 'Aktien är inte i en upptrend. Swing-upplägget handlar bara med trenden.' : !checks[1].ok ? 'För låg omsättning. Det kan bli svårt att sälja när du vill.' : 'Risken är mycket hög.' };
+    else if (reportSoon && okCount === checks.length - 1) verdict = { light: 'gul', title: 'Vänta på rapporten', text: `Allt annat stämmer, men bolaget rapporterar om ${dRep} dagar. Kursen kan hoppa 5–15 % över natten, förbi din stop loss. Vänta tills rapporten är ute.` };
     else if (marketUp === false && okCount === checks.length - 1) verdict = { light: 'gul', title: 'Bevaka – börsen är svag', text: 'Aktien uppfyller allt, men hela börsen är i nedtrend. Då slår fler köp fel. Vänta, eller handla med halv risk.' };
     else if (okCount === checks.length) verdict = { light: 'gron', title: 'Köpläge enligt reglerna', text: 'Alla villkor i swing-upplägget är uppfyllda. Kontrollera fundamentan innan du köper.' };
     else verdict = { light: 'gul', title: 'Bevaka', text: 'Trenden är rätt, men alla villkor är inte uppfyllda. Lägg aktien på bevakning och vänta på bättre läge.' };
@@ -175,10 +195,14 @@
     // så köp så många som ryms i kassan och lär dig processen.
     const test = cash < 5000;
     if (test) shares = Math.max(shares, Math.floor(cash / (price * fx)));
+    const warnings = [];
+    if (divSoon) warnings.push(`X-dag för utdelning om ${dDiv} dagar (${new Date(ev.exDiv).toLocaleDateString('sv-SE')}). Kursen faller då med ungefär utdelningen, vilket kan lösa ut din stop loss i onödan.`);
+    if (supportFar) warnings.push('Närmaste stöd ligger mer än 3,5 ATR under kursen. Rekylen är spretig, och stop loss hamnar mitt i ingenmansland. Avstå hellre.');
+    if (test && shares <= 2) warnings.push('Med så få aktier går det inte att sälja hälften vid mål 1. Sälj allt vid mål 1 (2R).');
 
     return {
       price, chg1d, chg1y, marketUp, rs3m, ma50, ma200, rsi: rsiNow, atr: atrNow, vol, mdd, beta: b, turnover, hi52, lo52,
-      support: support ? support.p : null, resistance, stop, stopWhy, R, target, target2, rrToRes, hold, risk, checks, verdict,
+      support: support ? support.p : null, resistance, stop, stopWhy, R, target, target2, rrToRes, hold, risk, checks, verdict, warnings, reportDays: dRep, exDivDays: dDiv,
       position: { shares, value: shares * price * fx, maxLoss: shares * R * fx, riskKr, capped, test },
       series: { t: d.t.slice(-252), c: c.slice(-252), m50: m50.slice(-252), m200: m200.slice(-252) },
       pivotOffset: off

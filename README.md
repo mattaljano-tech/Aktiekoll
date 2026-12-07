@@ -76,7 +76,8 @@ Kurserna är fördröjda (cirka 15 minuter) och kollas var 15:e minut. **Stop lo
 | Mål | Mål 1 = köp + 2R (sälj hälften), mål 2 = köp + 3R. R = köppris − stop loss |
 | Hålltid | En rörelse på k ATR tar ungefär k² handelsdagar. Tidsstopp vid 1,5 × den tiden |
 | Antal aktier | Kassa × risk % / R, högst 15 % av kassan i en aktie |
-| Grönt ljus | Alla nio villkor: upptrend (över stigande MA200), likviditet över 1 Mkr/dag, nära MA50, RSI 35–65, har vänt upp, minst 2R till motstånd, riskbetyg högst 7, OMXS30 över MA200, starkare än OMXS30 senaste 3 månaderna |
+| Grönt ljus | Alla elva villkor: upptrend (över stigande MA200), likviditet minst 10 Mkr/dag, nära MA50, RSI 35–65, har vänt upp, minst 2R till motstånd, riskbetyg högst 7, index över stigande MA50 (eller stigande MA200 utan fritt fall), starkare än OMXS30 senaste 3 månaderna, föll mindre än index under rekylen, ingen rapport inom två veckor |
+| Varningar | X-dag för utdelning inom två veckor, stöd mer än 3,5 ATR bort, 1–2 aktier: sälj allt vid mål 1 |
 | Gult ljus | Trend och likviditet är okej, men något annat villkor saknas: bevaka |
 | Rött ljus | Ingen upptrend, för låg likviditet eller riskbetyg 9–10 |
 

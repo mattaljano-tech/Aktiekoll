@@ -284,7 +284,8 @@ dialog::backdrop{background:rgba(11,10,31,.55)}
         <li><b>Mål</b>: 2R (sälj hälften) och 3R. R = köppris minus stop loss.</li>
         <li><b>Hålltid</b>: uppskattad från hur långt aktien brukar röra sig per dag (ATR). En rörelse på k ATR tar ungefär k² handelsdagar.</li>
         <li><b>Antal aktier</b>: kassa × risk % delat med R, högst 15 % av kassan i en aktie.</li>
-        <li><b>Grönt läge</b> kräver alla nio villkoren: swing-upplägget från Aktieskolan, att börsen (OMXS30) är i upptrend och att aktien varit starkare än börsen de senaste 3 månaderna.</li>
+        <li><b>Grönt läge</b> kräver alla elva villkoren: swing-upplägget från Aktieskolan, minst 10 Mkr i omsättning per dag, att börsen är i upptrend (över stigande MA50, eller stigande MA200 utan fritt fall), att aktien varit starkare än börsen de senaste 3 månaderna och fallit mindre än börsen under rekylen, och att ingen rapport kommer de närmaste två veckorna.</li>
+        <li><b>Varningar</b>: X-dag för utdelning inom två veckor, stöd som ligger mer än 3,5 ATR bort, och att du med 1–2 aktier säljer allt vid mål 1.</li>
       </ul></div>
     <div class="card"><h3>Data</h3><p class="small mut" style="margin:0 0 10px">Bevakning, journal och inställningar sparas i den här enheten. Med synk-nyckel sparas journal och bevakning även i din Worker, så att notiserna fungerar.</p><button id="wipe">Rensa all data</button></div>
   </section>

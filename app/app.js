@@ -99,9 +99,9 @@
     show('analys');
     $('out').innerHTML = `<div class="loading"><div class="spin"></div>Hämtar kurser och räknar på ${esc(name || symbol)} …</div>`;
     try {
-      const [d, idx] = await Promise.all([chart(symbol), indexSeries()]);
+      const [d, idx, events] = await Promise.all([chart(symbol), indexSeries(), isDemo() ? Promise.resolve({}) : api('/events?symbol=' + encodeURIComponent(symbol)).catch(() => ({}))]);
       const fx = await fxRate(d.currency);
-      const a = Analys.analyze(d, idx, { cash: settings.cash, riskPct: settings.riskPct, fx });
+      const a = Analys.analyze(d, idx, { cash: settings.cash, riskPct: settings.riskPct, fx, events });
       current = { symbol, name: d.name || name || symbol, currency: d.currency || 'SEK', fx, a, d, idx, sector: sectors[symbol] || '' };
       const w = store.get('watch', []); const wi = w.find(x => x.symbol === symbol);
       if (wi) { wi.light = a.verdict.light; wi.risk = a.risk.score; wi.at = today(); store.set('watch', w); }
@@ -125,14 +125,14 @@
     const segCol = i => i < 3 ? css('--up') : i < 6 ? css('--amb') : css('--dn');
     const partLab = { volatilitet: 'Volatilitet', drawdown: 'Största fall', beta: 'Beta', likviditet: 'Likviditet' };
 
-    const PLAIN = { trend: 'Går uppåt sedan länge', liq: 'Tillräckligt många handlar aktien', pull: 'Har tagit en paus, inte för dyr just nu', rsi: 'Inte överhettad', turn: 'Har vänt upp igen', rr: 'Har plats att stiga minst dubbelt så mycket som risken', risk: 'Inte för riskabel', market: 'Börsen i stort mår bra', rs: 'Starkare än börsen senaste 3 månaderna' };
+    const PLAIN = { rsPull: 'Har fallit mindre än börsen under rekylen', report: 'Ingen rapport de närmaste två veckorna', trend: 'Går uppåt sedan länge', liq: 'Tillräckligt många handlar aktien', pull: 'Har tagit en paus, inte för dyr just nu', rsi: 'Inte överhettad', turn: 'Har vänt upp igen', rr: 'Har plats att stiga minst dubbelt så mycket som risken', risk: 'Inte för riskabel', market: 'Börsen i stort mår bra', rs: 'Starkare än börsen senaste 3 månaderna' };
     const okN = a.checks.filter(c => c.ok).length, missing = a.checks.filter(c => !c.ok).map(c => (PLAIN[c.id] || c.text).toLowerCase());
     const L = a.verdict.light, stampTxt = { gron: 'Köpläge', gul: 'Bevaka', rod: 'Avstå' }[L] || 'Bevaka';
     const gain = a.position.shares * (a.target - a.price) * (current.fx || 1);
     const say = L === 'gron'
-      ? `Köp <b>${a.position.shares} st</b> för ${kr(a.position.value)}. Sälj om den faller till <b>${p(a.stop)}</b>, då förlorar du högst ${kr(a.position.maxLoss)}. Ta hem vinst vid <b>${p(a.target)}</b>, ungefär +${kr(gain)}. Räkna med ${holdTxt}.`
+      ? `Köp <b>${a.position.shares} st</b> för ${kr(a.position.value)}. Sälj om den faller till <b>${p(a.stop)}</b>, då förlorar du högst ${kr(a.position.maxLoss)}. ${a.position.shares <= 2 ? 'Sälj allt' : 'Ta hem vinst'} vid <b>${p(a.target)}</b>, ungefär +${kr(gain)}. Räkna med ${holdTxt}.`
       : L === 'gul'
-        ? `Vänta. Det här saknas: ${esc(missing.join(', '))}. Lägg aktien på bevakning, så säger appen till när allt stämmer.`
+        ? (a.verdict.title === 'Vänta på rapporten' ? esc(a.verdict.text) : `Vänta. Det här saknas: ${esc(missing.join(', '))}. Lägg aktien på bevakning, så säger appen till när allt stämmer.`)
         : `Låt bli just nu. ${esc(a.verdict.text)}`;
     const sum = (t, small, open, inner, id) => `<details class="more"${open ? ' open' : ''}${id ? ` id="${id}"` : ''}><summary>${t}${small ? `<small>${small}</small>` : ''}</summary><div class="in">${inner}</div></details>`;
 
@@ -144,6 +144,7 @@
         <div class="vt"><h2>${L === 'gron' ? 'Köpläge' : L === 'gul' ? 'Inte riktigt än' : 'Avstå'}</h2><span class="stamp ${L}">${okN} av ${a.checks.length} villkor</span></div>
         <div class="say">${say}</div>
         <div id="newsWarn" class="say" hidden></div>
+        ${(a.warnings || []).map(w => `<div class="say"><span class="lvl l2">Obs</span> ${esc(w)}</div>`).join('')}
         <div class="actions"><button id="watchBtn">${inWatch ? 'Sluta bevaka' : 'Bevaka'}</button><button class="pri" id="journalBtn">Jag har köpt</button></div>
       </div>
 
@@ -361,9 +362,9 @@
     if (heroSym === pick.sym && el.dataset.ok) return;
     heroSym = pick.sym;
     try {
-      const [d, idx] = await Promise.all([chart(pick.sym), indexSeries()]);
+      const [d, idx, events] = await Promise.all([chart(pick.sym), indexSeries(), isDemo() ? Promise.resolve({}) : api('/events?symbol=' + encodeURIComponent(pick.sym)).catch(() => ({}))]);
       const fx = await fxRate(d.currency);
-      const a = Analys.analyze(d, idx, { cash: settings.cash, riskPct: settings.riskPct, fx });
+      const a = Analys.analyze(d, idx, { cash: settings.cash, riskPct: settings.riskPct, fx, events });
       const okN = a.checks.filter(c => c.ok).length, buy = a.verdict.light === 'gron';
       const c = d.c.filter(x => x != null).slice(-60), lo = Math.min(...c, a.stop), hi = Math.max(...c, a.target), Y = v => 64 - (v - lo) / ((hi - lo) || 1) * 60, X = i => i / (c.length - 1) * 300;
       el.innerHTML = `<div class="k">${buy ? 'Dagens chans' : 'Närmast ett köpläge'}</div>

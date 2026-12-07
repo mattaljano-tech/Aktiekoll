@@ -128,6 +128,11 @@ export default {
         res = json(await chart(symbol, range), 200, true);
       } else if (url.pathname === '/market') {
         res = json(await market(env), 200, 120); // screenerns fynd ändras ofta, cacha bara 2 min
+      } else if (url.pathname === '/events') {
+        const symbol = (url.searchParams.get('symbol') || '').trim();
+        if (!/^[\^A-Za-z0-9.\-=]{1,20}$/.test(symbol)) return json({ error: 'Ogiltig symbol' }, 400);
+        const ev = await getEvents(env, symbol);
+        res = json(ev, 200, ev.ok ? 43200 : 600);
       } else if (url.pathname === '/news') {
         const q = (url.searchParams.get('q') || '').trim().slice(0, 80);
         const list = q ? await news(q, 8) : await marketNews();
@@ -170,6 +175,41 @@ async function chart(symbol, range = '3y') {
     price: r.meta.regularMarketPrice,
     t: r.timestamp || [], o: sc(q.open), h: sc(q.high), l: sc(q.low), c: sc(q.close), v: q.volume
   };
+}
+
+/* ---------- Rapportdatum och X-dag från Yahoo (kräver cookie och crumb) ---------- */
+async function yahooAuth(env, refresh) {
+  if (!refresh && env.DB) { const c = await env.DB.get('yCrumb', 'json'); if (c && Date.now() - c.at < 12 * 3600e3) return c; }
+  const r1 = await fetch('https://fc.yahoo.com', { headers: { 'User-Agent': UA }, redirect: 'manual' });
+  const raw = (r1.headers.getSetCookie ? r1.headers.getSetCookie() : [r1.headers.get('set-cookie') || '']).join(',');
+  const cookie = (raw.match(/A3=[^;]+/) || raw.match(/^[^;,]+/) || [''])[0];
+  const r2 = await fetch('https://query1.finance.yahoo.com/v1/test/getcrumb', { headers: { 'User-Agent': UA, Cookie: cookie } });
+  const crumb = r2.ok ? (await r2.text()).trim() : '';
+  if (!crumb || crumb.length > 40 || crumb.includes('<')) throw new Error('Fick ingen crumb från Yahoo (' + r2.status + ')');
+  const c = { crumb, cookie, at: Date.now() };
+  if (env.DB) await env.DB.put('yCrumb', JSON.stringify(c));
+  return c;
+}
+async function getEvents(env, symbol) {
+  const key = 'ev:' + symbol;
+  if (env.DB) { const hit = await env.DB.get(key, 'json'); if (hit && Date.now() - hit.at < 24 * 3600e3) return hit; }
+  let out = { earnings: null, exDiv: null, at: Date.now() };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const a = await yahooAuth(env, attempt > 0);
+      const r = await fetch(`https://query2.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(symbol)}?modules=calendarEvents&crumb=${encodeURIComponent(a.crumb)}`, { headers: { 'User-Agent': UA, Cookie: a.cookie } });
+      if (r.status === 401 || r.status === 403) continue;
+      const j = await r.json();
+      const ce = j.quoteSummary && j.quoteSummary.result && j.quoteSummary.result[0] && j.quoteSummary.result[0].calendarEvents;
+      if (ce) {
+        const ed = ce.earnings && ce.earnings.earningsDate && ce.earnings.earningsDate[0];
+        out = { earnings: ed && ed.raw ? ed.raw * 1000 : null, exDiv: ce.exDividendDate && ce.exDividendDate.raw ? ce.exDividendDate.raw * 1000 : null, at: Date.now(), ok: true };
+      }
+      break;
+    } catch (e) { out.error = e.message; }
+  }
+  if (env.DB) await env.DB.put(key, JSON.stringify(out), { expirationTtl: 3 * 86400 });
+  return out;
 }
 
 /* ---------- Notiser: pushnotiser i appen, annars Telegram eller ntfy ---------- */
@@ -298,11 +338,13 @@ async function screenBatch(env, state, force, size = 40) {
     if ((bad[sym] && Date.now() - bad[sym] < 7 * 86400e3) || batch.includes(sym)) continue;
     batch.push(sym);
   }
-  let sent = 0;
+  let sent = 0, evCount = 0;
   for (const sym of batch) {
     try {
       const d = await chart(sym, '3y');
-      const r = A.screen(d, idx, { dayFraction, cash: 50000, riskPct: 1 });
+      let r = A.screen(d, idx, { dayFraction, cash: 50000, riskPct: 1 });
+      // Köpläge? Kontrollera rapportdatum och X-dag innan det räknas som grönt
+      if (r.light === 'gron' && evCount < 4) { evCount++; const ev = await getEvents(env, sym).catch(() => null); if (ev && (ev.earnings || ev.exDiv)) r = A.screen(d, idx, { dayFraction, cash: 50000, riskPct: 1, events: ev }); }
       const wasBuy = (scr.items[sym] || {}).light === 'gron';
       scr.items[sym] = { ...r, name: d.name || sym, at: new Date().toISOString() };
       const newBuy = r.light === 'gron' && !wasBuy;
