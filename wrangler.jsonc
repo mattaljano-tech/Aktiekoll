@@ -1,0 +1,8 @@
+// Publicerar appen (mappen app/) som statiska filer på Cloudflare.
+// Används om du kopplar repot som en Worker ("From Git repository").
+// Data-Workern har en egen konfiguration i worker/wrangler.toml.
+{
+  "name": "aktiekoll",
+  "compatibility_date": "2026-11-01",
+  "assets": { "directory": "./app" }
+}
