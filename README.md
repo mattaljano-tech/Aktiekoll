@@ -39,6 +39,8 @@ Allt körs i **en enda Cloudflare Worker** som heter `aktiekollen-data`. Den vis
 4. **Hemligheter:** lägg till två värden av typen Secret under Settings → Variables and secrets.
    - `SYNC_KEY`: en lång slumpad nyckel
    - `NTFY_TOPIC`: ämnet från steg 1
+   - `NTFY_TOKEN`: åtkomsttoken från ett gratis konto på ntfy.sh (Account → Access tokens → Create). Den behövs eftersom ntfy begränsar anrop per IP-adress, och Cloudflares adresser delas av många. Utan token blir det ofta fel 429.
+   - Vill du hellre ha notiserna i Telegram anger du i stället `TELEGRAM_BOT_TOKEN` (från @BotFather) och `TELEGRAM_CHAT_ID`.
 5. **Testa:** öppna `https://aktiekollen-data.<namn>.workers.dev/search?q=volvo`. Du ska se en lista med Volvo-aktier.
 6. **Appen:** öppna `https://aktiekollen-data.<namn>.workers.dev`. Under Inställningar → Notiser fyller du i SYNC_KEY och trycker på Spara och synka, sedan på Skicka testnotis. Välj till sist Lägg till på startskärmen i Chrome.
 

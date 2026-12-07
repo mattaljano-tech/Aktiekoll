@@ -17,6 +17,8 @@
    Hemligheter (Settings -> Variables and secrets, typ Secret):
      SYNC_KEY    lång slumpad nyckel som du även skriver in i appen
      NTFY_TOPIC  ditt hemliga ntfy-ämne, t.ex. aktiekoll-k39fj2m8x
+     NTFY_TOKEN  åtkomsttoken från ditt ntfy.sh-konto (rekommenderas, annars blir det lätt fel 429)
+     eller TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID för att få notiserna i Telegram i stället
    Bindning: KV-namespace med namnet DB (se wrangler.toml).
 */
 import '../app/analys.js';
@@ -116,7 +118,7 @@ export default {
 
   /* Schemalagda körningar (se triggers i wrangler.toml) */
   async scheduled(event, env, ctx) {
-    if (!env.DB || !env.NTFY_TOPIC) return;
+    if (!env.DB || !(env.NTFY_TOPIC || env.TELEGRAM_BOT_TOKEN)) return;
     if (event.cron === env.EVENING_CRON || event.cron.startsWith('40 ')) ctx.waitUntil(evening(env, false));
     else ctx.waitUntil(intraday(env, false));
   }
@@ -143,16 +145,35 @@ async function chart(symbol, range = '3y') {
   };
 }
 
-/* ---------- Notiser via ntfy ---------- */
+/* ---------- Notiser: ntfy (med token) eller Telegram ---------- */
 async function notify(env, { title, msg, prio = 3, tags = [], click }) {
+  // Telegram om det är inställt (mycket pålitligt från Cloudflare)
+  if (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID) {
+    const icon = prio >= 5 ? '🚨 ' : prio >= 4 ? '🔔 ' : '';
+    const text = `${icon}<b>${escHtml(title)}</b>\n${escHtml(msg)}${click ? `\n<a href="${escHtml(click)}">Öppna i Aktiekollen</a>` : ''}`;
+    const r = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: env.TELEGRAM_CHAT_ID, text, parse_mode: 'HTML', disable_web_page_preview: true, disable_notification: prio <= 2 })
+    });
+    if (!r.ok) throw new Error('Telegram svarade ' + r.status + ': ' + (await r.text()).slice(0, 120));
+    return;
+  }
   if (!env.NTFY_TOPIC) throw new Error('NTFY_TOPIC saknas');
   const server = env.NTFY_SERVER || 'https://ntfy.sh';
-  const r = await fetch(server, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ topic: env.NTFY_TOPIC, title, message: msg, priority: prio, tags, ...(click ? { click } : {}) })
-  });
-  if (!r.ok) throw new Error('ntfy svarade ' + r.status);
+  const headers = { 'Content-Type': 'application/json' };
+  // Med en ntfy-token räknas gränserna per konto i stället för per IP-adress.
+  // Cloudflares IP-adresser delas av många, så utan token blir det lätt fel 429.
+  if (env.NTFY_TOKEN) headers.Authorization = 'Bearer ' + env.NTFY_TOKEN;
+  const body = JSON.stringify({ topic: env.NTFY_TOPIC, title, message: msg, priority: prio, tags, ...(click ? { click } : {}) });
+  let r;
+  for (let i = 0; i < 3; i++) {
+    r = await fetch(server, { method: 'POST', headers, body });
+    if (r.status !== 429) break;
+    await new Promise(res => setTimeout(res, 1500 * (i + 1)));
+  }
+  if (!r.ok) throw new Error(r.status === 429 ? 'ntfy svarade 429 (för många förfrågningar från Cloudflares delade IP). Lägg in NTFY_TOKEN, se README.' : 'ntfy svarade ' + r.status);
 }
+const escHtml = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /* Stockholmstid: är börsen öppen (vardag 09:00–17:35)? */
 function stockholmNow() {
