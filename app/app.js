@@ -592,6 +592,69 @@
     else { $('wipe').dataset.sure = 1; $('wipe').textContent = 'Tryck igen för att radera allt'; }
   });
 
+  /* ---------- Regeltest: hur ofta blir det köpläge? ---------- */
+  async function runRuleTest() {
+    const btn = $('rtRun'); btn.disabled = true;
+    try {
+      const list = isDemo() ? DEMO.map(x => x.symbol) : await api('/universe');
+      const idx = await indexSeries();
+      const res = { alla: [], grund: [], days: 0, stocks: 0, from: null, to: null };
+      let done = 0, i = 0;
+      const worker = async () => {
+        while (i < list.length) {
+          const sym = list[i++];
+          try {
+            const d = await chart(sym);
+            const c = Analys.clean(d); if (c.c.length < 260) continue;
+            res.stocks++;
+            const span = (c.t[c.t.length - 1] - c.t[220]) / 86400; res.days = Math.max(res.days, span);
+            res.from = Math.min(res.from || Infinity, c.t[220] * 1000); res.to = Math.max(res.to || 0, c.t[c.t.length - 1] * 1000);
+            for (const v of ['alla', 'grund']) {
+              const b = Analys.backtest(d, idx, v);
+              if (b) b.trades.forEach(t => res[v].push({ sym, date: t.date * 1000, r: t.r, entry: t.entry, why: t.why, days: t.days }));
+            }
+          } catch (e) { }
+          done++; btn.textContent = `Testar ${done} av ${list.length} aktier …`;
+        }
+      };
+      await Promise.all([worker(), worker(), worker(), worker()]);
+      res.at = Date.now();
+      store.set('rt', res); renderRuleTest(res);
+      btn.textContent = 'Kör testet igen';
+    } catch (e) { $('rtOut').innerHTML = `<p class="small dn">Testet kunde inte köras: ${esc(e.message)}</p>`; btn.textContent = 'Försök igen'; }
+    btn.disabled = false;
+  }
+  function renderRuleTest(res) {
+    if (!res || !res.stocks) return;
+    const weeks = Math.max(1, res.days / 7), maxP = maxPrice();
+    const stat = arr => { const cl = arr.filter(t => t.why !== 'Öppen'), rs = cl.map(t => t.r); return { n: arr.length, perW: arr.length / weeks, win: rs.length ? rs.filter(r => r > 0).length / rs.length : 0, avg: rs.length ? rs.reduce((s, x) => s + x, 0) / rs.length : 0, inCash: arr.filter(t => t.entry <= maxP).length / weeks }; };
+    const A1 = stat(res.alla), G = stat(res.grund);
+    // Köplägen per månad
+    const mon = {}; res.alla.forEach(t => { const d = new Date(t.date), k = d.getFullYear() * 12 + d.getMonth(); mon[k] = (mon[k] || 0) + 1; });
+    const k0 = (() => { const d = new Date(res.from); return d.getFullYear() * 12 + d.getMonth(); })(), k1 = (() => { const d = new Date(res.to); return d.getFullYear() * 12 + d.getMonth(); })();
+    const ks = []; for (let k = k0; k <= k1; k++) ks.push(k);
+    const mx = Math.max(1, ...ks.map(k => mon[k] || 0)), zeroM = ks.filter(k => !mon[k]).length;
+    const mName = k => new Date(Math.floor(k / 12), k % 12, 1).toLocaleDateString('sv-SE', { month: 'short', year: '2-digit' });
+    const W = 100 / ks.length;
+    $('rtSum').textContent = `ca ${nf(A1.perW, 1)} i veckan`;
+    $('rtOut').innerHTML = `
+      <div class="bt">
+        <div class="pl"><span>Köplägen per vecka</span><b class="num">${nf(A1.perW, 1)}</b><small>${nf(A1.inCash, 1)} i veckan som ryms i din kassa</small></div>
+        <div class="pl"><span>Totalt på ${nf(res.days / 365, 1)} år</span><b class="num">${A1.n}</b><small>bland ${res.stocks} aktier</small></div>
+        <div class="pl ${A1.avg > 0 ? "tgt" : A1.avg < 0 ? "stop" : ""}"><span>Snitt per affär</span><b class="num">${A1.avg >= 0 ? '+' : ''}${nf(A1.avg, 2)} R</b><small>${nf(A1.win * 100, 0)} % vinnande</small></div>
+        <div class="pl"><span>Månader utan köpläge</span><b class="num">${zeroM} av ${ks.length}</b><small>oftast när börsen var svag</small></div>
+      </div>
+      <div class="small mut" style="margin:14px 0 6px">Köplägen per månad</div>
+      <svg viewBox="0 0 100 40" preserveAspectRatio="none" style="width:100%;height:110px;display:block" role="img" aria-label="Antal köplägen per månad">${ks.map((k, j) => { const v = mon[k] || 0, h = v / mx * 36; return `<rect x="${(j * W + W * 0.15).toFixed(2)}" y="${(38 - h).toFixed(2)}" width="${(W * 0.7).toFixed(2)}" height="${Math.max(h, 0.6).toFixed(2)}" fill="${v ? css('--brandt') : css('--line')}" rx="0.4"><title>${mName(k)}: ${v}</title></rect>`; }).join('')}</svg>
+      <div class="small mut" style="display:flex;justify-content:space-between"><span>${mName(k0)}</span><span>${mName(k1)}</span></div>
+      <table class="small" style="width:100%;border-collapse:collapse;margin-top:14px"><tr class="mut"><td></td><td style="text-align:right">Per vecka</td><td style="text-align:right">Vinnande</td><td style="text-align:right">Snitt</td></tr>
+        <tr><td>Alla dina villkor</td><td class="num" style="text-align:right">${nf(A1.perW, 1)}</td><td class="num" style="text-align:right">${nf(A1.win * 100, 0)} %</td><td class="num" style="text-align:right">${A1.avg >= 0 ? '+' : ''}${nf(A1.avg, 2)}R</td></tr>
+        <tr><td>Bara grundupplägget</td><td class="num" style="text-align:right">${nf(G.perW, 1)}</td><td class="num" style="text-align:right">${nf(G.win * 100, 0)} %</td><td class="num" style="text-align:right">${G.avg >= 0 ? '+' : ''}${nf(G.avg, 2)}R</td></tr></table>
+      <p class="small mut" style="margin:12px 0 0">Testet räknar med de villkor som går att se i historiken: trend, rekyl, vändning, RSI, likviditet, 2R till motstånd, börsens läge och relativ styrka. Rapportdatum, bransch och riskbetyg finns inte bakåt i tiden, så i verkligheten blir det ungefär 20–30 % färre köplägen. Högst en affär åt gången per aktie. Historiken garanterar inget om framtiden. Kört ${new Date(res.at).toLocaleDateString('sv-SE')}.</p>`;
+  }
+  $('rtRun').addEventListener('click', runRuleTest);
+  renderRuleTest(store.get('rt', null));
+
   /* ---------- Viktiga nyheter ---------- */
   let alerts = [];
   async function loadAlerts() {

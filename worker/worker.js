@@ -133,6 +133,8 @@ export default {
         if (!/^[\^A-Za-z0-9.\-=]{1,20}$/.test(symbol)) return json({ error: 'Ogiltig symbol' }, 400);
         const ev = await getEvents(env, symbol);
         res = json(ev, 200, ev.ok ? 43200 : 600);
+      } else if (url.pathname === '/universe') {
+        res = json(UNIVERSE, 200, 3600);
       } else if (url.pathname === '/sector') {
         const symbol = (url.searchParams.get('symbol') || '').trim();
         if (!/^[\^A-Za-z0-9.\-=]{1,20}$/.test(symbol)) return json({ error: 'Ogiltig symbol' }, 400);

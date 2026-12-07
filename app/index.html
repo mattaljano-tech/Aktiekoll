@@ -233,6 +233,11 @@ dialog::backdrop{background:rgba(11,10,31,.55)}
     <h1 class="ttl">Affärer</h1>
     <div class="card" id="kpiCard2"></div>
     <div class="card"><h3>Dina affärer</h3><ul class="list" id="jlist"></ul></div>
+    <details class="more" id="rtBox"><summary>Hur ofta blir det köpläge?<small id="rtSum"></small></summary><div class="in">
+      <p class="small mut" style="margin:0 0 10px">Testet kör dina regler på alla aktier i screenern, dag för dag, de senaste dryga två åren. Det räknar hur många köplägen det hade blivit och hur affärerna hade gått. Det tar ungefär en minut.</p>
+      <button class="pri" id="rtRun" style="width:100%">Kör testet</button>
+      <div id="rtOut" style="margin-top:12px"></div>
+    </div></details>
     <details class="more" id="pfCard"><summary>Portföljrisk</summary><div class="in"><div id="pf"></div></div></details>
     <details class="more"><summary>Statistik</summary><div class="in"><div class="stats" id="jstats"></div>
       <p class="small mut" style="margin:10px 0 0">Efter 30 stängda affärer vet du om metoden fungerar. Positivt snitt-R betyder att den tjänar pengar.</p></div></details>

@@ -270,12 +270,12 @@
      Sälj hälften vid 2R, resten vid 3R eller släpande stop 2 ATR under högsta stängning.
      Tidsstopp om mål 1 inte nåtts. Variant 'alla' = alla villkor utom riskbetyget,
      variant 'grund' = upptrend + nära MA50 + vänt upp. */
-  function backtest(raw, idx, variant = 'alla') {
+  function backtest(raw, idx, variant = 'alla', opts = {}) {
     const d = clean(raw), n = d.c.length, c = d.c;
     if (n < 260) return null;
     const m50 = sma(c, 50), m200 = sma(c, 200), R = rsi(c), A_ = atr(d.h, d.l, c);
     let imap = null;
-    if (idx) { const ic = clean(idx), im = sma(ic.c, 200); imap = new Map(); ic.t.forEach((t, i) => imap.set(Math.floor(t / 86400), { c: ic.c[i], m: im[i], i, arr: ic.c })); }
+    if (idx) { const ic = clean(idx), im = sma(ic.c, 200), i50 = sma(ic.c, 50); imap = new Map(); ic.t.forEach((t, i) => imap.set(Math.floor(t / 86400), { c: ic.c[i], m: im[i], m50: i50, m200: im, i, arr: ic.c })); }
     const day = t => Math.floor(t / 86400);
     const trades = []; let i = 220;
     while (i < n - 1) {
@@ -290,14 +290,22 @@
       if (p - (sup - 0.25 * at) >= at && p - (sup - 0.25 * at) <= 3 * at) stop = sup - 0.25 * at;
       const Rk = p - stop;
       if (ok && variant === 'alla') {
-        const liq = mean(c.slice(i - 59, i + 1).map((x, k) => x * d.v[i - 59 + k])) >= 1e6;
+        const liq = mean(c.slice(i - 59, i + 1).map((x, k) => x * d.v[i - 59 + k])) * (opts.fx || 1) >= 10e6;
         const rsiOk = R[i] >= 35 && R[i] <= 65;
         const res = hiWin.filter(h => h > p * 1.005);
         const rr = res.length ? (Math.min(...res) - p) / Rk : 9;
-        let mkt = true, rs = true;
+        let mkt = true, rs = true, rsPull = true;
         const ix = imap && imap.get(day(d.t[i]));
-        if (ix && ix.m) { mkt = ix.c > ix.m; if (ix.i >= 63) rs = (p / c[i - 63]) / (ix.c / ix.arr[ix.i - 63]) > 1; }
-        ok = liq && rsiOk && rr >= 2 && mkt && rs;
+        if (ix && ix.m && ix.i >= 63) {
+          const j0 = ix.i, a50 = ix.m50, a200 = ix.m200, A2 = ix.arr;
+          const up50 = A2[j0] > a50[j0] && a50[j0] > a50[j0 - 10];
+          const up200 = A2[j0] > a200[j0] && a200[j0] > a200[j0 - 20];
+          mkt = up50 || (up200 && A2[j0] / A2[j0 - 10] - 1 > -0.04);
+          rs = (p / c[i - 63]) / (A2[j0] / A2[j0 - 63]) > 1;
+          const sDD = p / Math.max(...c.slice(i - 19, i + 1)) - 1, iDD = A2[j0] / Math.max(...A2.slice(j0 - 19, j0 + 1)) - 1;
+          rsPull = sDD - iDD >= -0.03;
+        }
+        ok = liq && rsiOk && rr >= 2 && mkt && rs && rsPull;
       }
       if (!ok || !(Rk > 0)) { i++; continue; }
       const k = 2 * Rk / at, tStop = Math.round(k * k * 1.5);
