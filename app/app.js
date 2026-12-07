@@ -217,7 +217,7 @@
         const warn = imp.find(x => x.dir < 0) || imp.find(x => ['bud', 'rapport', 'vd'].includes(x.rule)) || imp.find(x => x.dir > 0);
         if (warn) {
           const w = $('newsWarn'); w.hidden = false;
-          w.innerHTML = `<span class="lvl ${warn.dir < 0 ? 'l3' : warn.dir > 0 ? 'lpos' : 'l2'}">${warn.dir < 0 ? 'Obs, negativ nyhet' : warn.dir > 0 ? 'Positiv nyhet' : 'Obs, viktig nyhet'}</span> <a href="${esc(warn.link)}" target="_blank" rel="noopener" style="color:inherit;font-weight:700">${esc(warn.title)}</a><br><span class="small">${esc(warn.why)}${warn.dir < 0 ? ' Vänta med att köpa tills du har läst nyheten.' : ''}</span>`;
+          w.innerHTML = `<span class="lvl ${warn.dir < 0 ? 'l3' : warn.dir > 0 ? 'lpos' : 'l2'}">${warn.dir < 0 ? 'Obs, negativ nyhet' : warn.dir > 0 ? 'Positiv nyhet' : 'Obs, viktig nyhet'}</span> <a href="${esc(warn.link)}" target="_blank" rel="noopener" style="color:inherit;font-weight:600">${esc(warn.title)}</a><br><span class="small">${esc(warn.why)}${warn.dir < 0 ? ' Vänta med att köpa tills du har läst nyheten.' : ''}</span>`;
         }
       }).catch(() => { $('coNews').innerHTML = '<li class="mut">Kunde inte hämta nyheter.</li>'; });
     }
@@ -420,7 +420,7 @@
     cands = cands.filter(c => c.price <= maxP);
     $('cLimit').textContent = `Visar aktier som kostar högst ${kr(maxP)} styck, så att de ryms i din kassa på ${kr(settings.cash)}${settings.cash < 5000 ? '' : ' (15 % per aktie)'}.${before > cands.length ? ` ${before - cands.length} dyrare dolda.` : ''} Ändra kassan under Inställningar.`;
     const why = c => c.light === 'gron' ? 'Alla villkor uppfyllda' : c.missing && c.missing.length ? 'Saknas: ' + c.missing.slice(0, 2).join(', ') + (c.missing.length > 2 ? ` +${c.missing.length - 2}` : '') : (c.reasons[0] || '');
-    $('mCand').innerHTML = cands.length ? cands.slice(0, f === 'allt' ? 300 : 20).map(c => `<li><button data-s="${esc(c.sym)}" data-n="${esc(c.name)}"><span class="nmr">${esc(c.name.replace(/ \(publ\)| AB$|Aktiebolaget /g, ''))}</span><span class="rt num"><b style="font-weight:700">${nf(c.price)}</b></span><span class="chips"><span class="badge ${c.light === 'gron' ? 'gron' : c.light === 'rod' ? 'rod' : 'gul'}">${c.light === 'gron' ? (c.half ? 'Halv risk' : c.setup === 'utbrott' ? 'Utbrott' : 'Köpläge') : c.light === 'rod' ? 'Avstå' : 'Bevaka'}</span><span class="chip">${esc(why(c))}</span></span>${c.news ? `<span class="small" style="grid-column:1/-1;display:flex;gap:6px;align-items:baseline"><span class="lvl ${c.news.dir < 0 ? 'l3' : c.news.dir > 0 ? 'lpos' : 'l2'}">${esc(c.news.label)}</span><span class="mut" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c.news.title)}</span></span>` : ''}</button></li>`).join('')
+    $('mCand').innerHTML = cands.length ? cands.slice(0, f === 'allt' ? 300 : 20).map(c => `<li><button data-s="${esc(c.sym)}" data-n="${esc(c.name)}"><span class="nmr">${esc(c.name.replace(/ \(publ\)| AB$|Aktiebolaget /g, ''))}</span><span class="rt num"><b style="font-weight:600">${nf(c.price)}</b></span><span class="chips"><span class="badge ${c.light === 'gron' ? 'gron' : c.light === 'rod' ? 'rod' : 'gul'}">${c.light === 'gron' ? (c.half ? 'Halv risk' : c.setup === 'utbrott' ? 'Utbrott' : 'Köpläge') : c.light === 'rod' ? 'Avstå' : 'Bevaka'}</span><span class="chip">${esc(why(c))}</span></span>${c.news ? `<span class="small" style="grid-column:1/-1;display:flex;gap:6px;align-items:baseline"><span class="lvl ${c.news.dir < 0 ? 'l3' : c.news.dir > 0 ? 'lpos' : 'l2'}">${esc(c.news.label)}</span><span class="mut" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c.news.title)}</span></span>` : ''}</button></li>`).join('')
       : `<li class="mut small">${f === 'kop' ? 'Inga aktier i din prisklass har grönt köpläge just nu. Det är normalt: reglerna är strikta, och då är det rätt att vänta.' : isDemo() ? '' : 'Inget sticker ut just nu, eller så har screenern inte hunnit skanna än. Den går igenom 20 aktier var 15:e minut under börsdagen.'}</li>`;
     const mv = arr => (arr || []).map(x => `<li><button data-s="${esc(x.sym)}" data-n="${esc(x.name)}">${esc(x.name)}</button><span class="num ${x.chg1d >= 0 ? 'up' : 'dn'}">${x.chg1d >= 0 ? '+' : ''}${nf(x.chg1d * 100, 1)} %</span></li>`).join('') || '<li class="mut">–</li>';
     $('mUp').innerHTML = mv(m.up); $('mDn').innerHTML = mv(m.down);
@@ -541,7 +541,7 @@
     const avgR = rs.length ? rs.reduce((s, x) => s + x, 0) / rs.length : null;
     const C = 2 * Math.PI * 17;
     return `<div class="kpi"><svg viewBox="0 0 42 42" aria-hidden="true"><circle cx="21" cy="21" r="17" fill="none" stroke="var(--line)" stroke-width="4"/><circle cx="21" cy="21" r="17" fill="none" stroke="var(--brandt)" stroke-width="4" stroke-linecap="round" stroke-dasharray="${(pctF * C).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 21 21)"/><text x="21" y="24" text-anchor="middle" font-size="9" font-weight="800" fill="currentColor" font-family="Plus Jakarta Sans,system-ui">${closed.length ? Math.round(pctF * 100) + '%' : '–'}</text></svg>
-      <div style="flex:1"><div class="small mut">Följt planen</div><div style="font-weight:700;font-size:16px">${closed.length ? `${followed} av ${closed.length} affärer` : 'Din första affär startar ringen'}</div>
+      <div style="flex:1"><div class="small mut">Följt planen</div><div style="font-weight:600;font-size:16px">${closed.length ? `${followed} av ${closed.length} affärer` : 'Din första affär startar ringen'}</div>
       <div class="s"><div><b class="num">${open}</b><span>öppna affärer</span></div><div><b class="num ${avgR == null ? '' : avgR >= 0 ? 'up' : 'dn'}">${avgR == null ? '–' : (avgR >= 0 ? '+' : '') + nf(avgR, 1) + 'R'}</b><span>snitt per affär</span></div></div></div></div>`;
   }
   function renderKpi() { const h = kpiHtml(); if ($('kpiCard')) $('kpiCard').innerHTML = h; if ($('kpiCard2')) $('kpiCard2').innerHTML = h; }
@@ -822,7 +822,7 @@
       <svg viewBox="0 0 100 40" preserveAspectRatio="none" style="width:100%;height:110px;display:block" role="img" aria-label="Antal köplägen per månad">${ks.map((k, j) => { const v = mon[k] || 0, h = v / mx * 36; return `<rect x="${(j * W + W * 0.15).toFixed(2)}" y="${(38 - h).toFixed(2)}" width="${(W * 0.7).toFixed(2)}" height="${Math.max(h, 0.6).toFixed(2)}" fill="${v ? css('--brandt') : css('--line')}" rx="0.4"><title>${mName(k)}: ${v}</title></rect>`; }).join('')}</svg>
       <div class="small mut" style="display:flex;justify-content:space-between"><span>${mName(k0)}</span><span>${mName(k1)}</span></div>
       <table class="small" style="width:100%;border-collapse:collapse;margin-top:14px"><tr class="mut"><td></td><td style="text-align:right">Per vecka</td><td style="text-align:right">Vinnande</td><td style="text-align:right">Snitt</td></tr>
-        ${['strikt', 'balans', 'aktiv'].map(k => `<tr${k === cur ? ' style="font-weight:800"' : ''}><td>${MN[k]}${k === cur ? ' (ditt läge)' : ''}</td><td class="num" style="text-align:right">${nf(S[k].perW, 1)}</td><td class="num" style="text-align:right">${nf(S[k].win * 100, 0)} %</td><td class="num" style="text-align:right">${S[k].avg >= 0 ? '+' : ''}${nf(S[k].avg, 2)}R</td></tr>`).join('')}
+        ${['strikt', 'balans', 'aktiv'].map(k => `<tr${k === cur ? ' style="font-weight:600"' : ''}><td>${MN[k]}${k === cur ? ' (ditt läge)' : ''}</td><td class="num" style="text-align:right">${nf(S[k].perW, 1)}</td><td class="num" style="text-align:right">${nf(S[k].win * 100, 0)} %</td><td class="num" style="text-align:right">${S[k].avg >= 0 ? '+' : ''}${nf(S[k].avg, 2)}R</td></tr>`).join('')}
         <tr><td colspan="4" class="mut" style="padding-top:6px">Totalt resultat på hela perioden: ${['strikt', 'balans', 'aktiv'].map(k => `${MN[k]} ${S[k].n ? (S[k].avg * S[k].n >= 0 ? '+' : '') + nf(S[k].avg * S[k].n, 0) + 'R' : '–'}`).join(', ')}</td></tr>
         <tr><td>Bara grundupplägget</td><td class="num" style="text-align:right">${nf(G.perW, 1)}</td><td class="num" style="text-align:right">${nf(G.win * 100, 0)} %</td><td class="num" style="text-align:right">${G.avg >= 0 ? '+' : ''}${nf(G.avg, 2)}R</td></tr></table>
       <h3 style="margin:20px 0 6px">Regellabbet</h3><div id="labBox"></div>
@@ -874,6 +874,17 @@
       <p class="small mut" style="margin:8px 0 10px">${!tr.length ? 'Inga köplägen alls med de här reglerna.' : tot > base.tot + 3 && avg > 0.1 ? 'Bättre än ditt läge i testet. Men ju mer man skruvar efter historiken, desto större risk att reglerna bara passar just den perioden.' : tot < base.tot - 3 ? 'Sämre än ditt läge i testet.' : 'Ungefär som ditt läge.'}</p>`;
   }
   $('rtRun').addEventListener('click', runRuleTest);
+
+  /* ---------- Utseende: ljust, mellan, mörkt eller som telefonen ---------- */
+  function applyTheme() {
+    const pick = store.get('theme', 'mellan'), t = pick === 'auto' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'mork' : 'ljust') : pick;
+    document.documentElement.dataset.theme = t;
+    const m = $('thc'); if (m) m.content = { mellan: '#e6e4df', ljust: '#fafaf9', mork: '#141415' }[t];
+    $('themeSeg').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.t === pick));
+  }
+  $('themeSeg').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; buzz(); store.set('theme', b.dataset.t); applyTheme(); if (lastMarket) { idagAt = 0; } });
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
+  applyTheme();
   renderRuleTest(store.get('rt', null));
 
   /* ---------- Viktiga nyheter ---------- */
