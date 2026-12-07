@@ -14,6 +14,8 @@
   const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
   let settings = Object.assign({ cash: 50000, riskPct: 1, worker: '', syncKey: '' }, store.get('settings', {}));
+  // Appen och Workern ligger på samma adress: använd den automatiskt
+  if (store.get('settings', {}).worker === undefined && /^https?:$/.test(location.protocol) && !/^(localhost|127\.)/.test(location.hostname)) settings.worker = location.origin;
   const isDemo = () => !settings.worker;
 
   /* ---------- Data ---------- */

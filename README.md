@@ -20,43 +20,29 @@ Utan Worker körs appen i **demoläge** med påhittade aktier.
 
 ```
 aktiekoll/
+  wrangler.jsonc   inställningar för Workern (namn, schema, KV, appens filer)
   app/             PWA:n (statiska filer)
-  wrangler.jsonc   publicerar app/ på Cloudflare
-  worker/          Worker: kursdata från Yahoo, synk, schemalagda kontroller och notiser
+  worker/          worker.js (kursdata, synk, schemalagda kontroller, notiser) och universe.js (screenerns aktier)
 ```
 
-## Installation (cirka 20 minuter)
+## Installation
 
-### 1. ntfy i telefonen
-1. Installera **ntfy** från Google Play.
-2. Hitta på ett hemligt ämne, till exempel `aktiekoll-` följt av 12 slumpade tecken. Alla som känner till ämnet kan läsa dina notiser, så gör det svårgissat.
-3. Tryck på **+** i ntfy och prenumerera på ämnet.
-4. Under appens inställningar i Android, se till att ntfy får visa notiser och att batterioptimering är avstängd för ntfy.
+Allt körs i **en enda Cloudflare Worker** som heter `aktiekollen-data`. Den visar appen (mappen `app/`) och sköter kursdata, synk, schemalagda kontroller och notiser (`worker/worker.js`). Inställningarna finns i `wrangler.jsonc` i roten.
 
-### 2. Lagring (KV) i Cloudflare
-1. Gå till **Storage & Databases → KV → Create**. Döp namespacet till `aktiekoll`.
-2. Kopiera dess **ID**. Öppna `worker/wrangler.toml` på GitHub, klicka på pennan och ersätt `KLISTRA_IN_KV_ID_HAR` med ID:t. Tryck på **Commit changes**.
-
-### 3. Workern (kursdata och notiser)
-1. Klicka på **Create application → From Git repository** och välj **Aktiekoll**.
-2. Döp projektet till `aktiekollen-data`. Det måste vara samma namn som i `worker/wrangler.toml`.
-3. Sätt **Root directory / Path** till `worker` och **Deploy command** till `npx wrangler deploy`. Lämna byggkommandot tomt.
-4. När projektet är skapat, gå till **Settings → Variables and secrets** och lägg till två värden av typen **Secret**:
-   - `SYNC_KEY`: en lång slumpad nyckel, minst 30 tecken
+1. **ntfy:** installera ntfy från Google Play och prenumerera på ett hemligt ämne, till exempel `aktiekoll-` följt av 12 slumpade tecken. Stäng av batterioptimering för ntfy.
+2. **KV:** skapa ett namespace under Storage & Databases → KV. Dess ID ska stå i `wrangler.jsonc`.
+3. **Worker:** gå till Create application → From Git repository och välj Aktiekoll.
+   - Namn: `aktiekollen-data`
+   - Path: `/`
+   - Deploy command: `npx wrangler deploy`
+   - Slå på workers.dev-adressen under fliken Domains.
+4. **Hemligheter:** lägg till två värden av typen Secret under Settings → Variables and secrets.
+   - `SYNC_KEY`: en lång slumpad nyckel
    - `NTFY_TOPIC`: ämnet från steg 1
-5. Kopiera Workerns adress, till exempel `https://aktiekollen-data.<namn>.workers.dev`. Testa genom att öppna `…/search?q=volvo`.
+5. **Testa:** öppna `https://aktiekollen-data.<namn>.workers.dev/search?q=volvo`. Du ska se en lista med Volvo-aktier.
+6. **Appen:** öppna `https://aktiekollen-data.<namn>.workers.dev`. Under Inställningar → Notiser fyller du i SYNC_KEY och trycker på Spara och synka, sedan på Skicka testnotis. Välj till sist Lägg till på startskärmen i Chrome.
 
-Schemat finns i `wrangler.toml`. Var 15:e minut under börsdagen kollas dina öppna affärer, och kl. 17:40 (18:40 sommartid) skannas bevakningslistan.
-
-### 4. Appen
-1. Klicka på **Create application → From Git repository** och välj **Aktiekoll** igen.
-2. Döp projektet till `aktiekoll`. Låt Root directory vara tom, sätt **Deploy command** till `npx wrangler deploy` och lämna byggkommandot tomt.
-3. Öppna appen i Chrome och välj **Lägg till på startskärmen**.
-4. Under **Inställningar**:
-   - Under **Dina regler**: ange kassa, risk per affär och Worker-adressen. Tryck på **Spara**.
-   - Under **Notiser**: ange `SYNC_KEY` och tryck på **Spara och synka**. Tryck sedan på **Skicka testnotis**.
-
-Om du vill låsa Workern till appen: sätt `ALLOWED_ORIGINS` i `worker/wrangler.toml` till appens adress.
+Workerns adress fylls i automatiskt i appen eftersom allt ligger på samma adress.
 
 ## Notiserna
 

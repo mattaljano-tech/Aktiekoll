@@ -1,10 +1,25 @@
-// Publicerar appen (mappen app/) som statiska filer på Cloudflare.
-// Används om du kopplar repot som en Worker ("From Git repository").
-// Data-Workern har en egen konfiguration i worker/wrangler.toml.
+// Aktiekollen: EN Worker som både visar appen (mappen app/) och sköter
+// kursdata, synk, schemalagda kontroller och notiser (worker/worker.js).
+// Filer som finns i app/ visas direkt, allt annat (/search, /chart, /market,
+// /news, /sync, /test, /run) går till worker.js.
 {
-  "name": "aktiekoll",
+  "name": "aktiekollen-data",
+  "main": "worker/worker.js",
   "compatibility_date": "2026-11-01",
   "workers_dev": true,
   "preview_urls": false,
-  "assets": { "directory": "./app" }
+  "assets": { "directory": "./app" },
+
+  // Schemalagda körningar (UTC). Workern kollar själv svensk tid.
+  //  - var 15:e minut vardagar: öppna affärer, screener och morgonbrev
+  //  - 16:40 UTC vardagar (17:40 vintertid / 18:40 sommartid): kvällsscan och dagens läge
+  "triggers": { "crons": ["*/15 6-16 * * 1-5", "40 16 * * 1-5"] },
+
+  // Lagring för journal, bevakning, screener och skickade notiser
+  "kv_namespaces": [{ "binding": "DB", "id": "abfed51b7a6d4f38b12be48a8fbc1224" }],
+
+  "vars": { "ALLOWED_ORIGINS": "*" }
+  // Hemligheter läggs i Cloudflare under Settings -> Variables and secrets (typ Secret):
+  //   SYNC_KEY   = lång slumpad nyckel (samma som du skriver in i appen)
+  //   NTFY_TOPIC = ditt hemliga ntfy-ämne
 }

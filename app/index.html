@@ -185,7 +185,7 @@ dialog::backdrop{background:rgba(5,10,30,.5)}
         <label>Kassa för aktiehandel (kr)<input name="cash" type="number" inputmode="decimal" min="0"></label>
         <label>Risk per affär (%)<input name="riskPct" type="number" step="0.1" min="0.1" max="5" inputmode="decimal"></label>
         <label class="full">Adress till din Worker<input name="worker" type="url" placeholder="https://aktiekollen-data.dittnamn.workers.dev"></label>
-        <p class="small mut full" style="margin:0">Utan Worker-adress körs appen i demoläge med påhittade kurser. Se README för hur du sätter upp Workern på Cloudflare.</p>
+        <p class="small mut full" style="margin:0">Fylls i automatiskt med appens egen adress. Töm fältet och spara för att köra demoläget med påhittade kurser.</p>
         <button class="pri full" type="submit">Spara</button>
       </form>
       <p id="sMsg" class="small" style="margin:10px 0 0"></p>
