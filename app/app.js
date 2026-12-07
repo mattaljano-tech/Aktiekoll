@@ -57,10 +57,12 @@
   function show(v) {
     document.querySelectorAll('.view').forEach(s => s.hidden = s.id !== 'v-' + v);
     document.querySelectorAll('.tabs button').forEach(b => { if (b.dataset.v === v) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+    if (v === 'idag') renderIdag();
     if (v === 'bevakning') renderWatch();
-    if (v === 'journal') renderJournal();
+    if (v === 'journal') { renderJournal(); renderPortfolio(); }
     if (v === 'installningar') fillSettings();
     window.scrollTo(0, 0);
+    try { history.replaceState(null, '', '#' + v + location.search.replace(/^.*/, '')); } catch (e) { }
   }
   document.querySelector('.tabs').addEventListener('click', e => { const b = e.target.closest('button'); if (b) show(b.dataset.v); });
 
@@ -75,7 +77,7 @@
       try {
         const res = await search(q);
         if (q !== lastQ) return;
-        $('results').innerHTML = res.length ? res.slice(0, 8).map(r => `<li><button data-s="${esc(r.symbol)}" data-n="${esc(r.name)}"><span><b>${esc(r.name)}</b><span class="small mut">${esc(r.symbol)}</span></span><span class="ex">${esc(r.exchange)}</span></button></li>`).join('') : '<li><button disabled><span class="mut">Inga träffar</span></button></li>';
+        $('results').innerHTML = res.length ? res.slice(0, 8).map(r => `<li><button data-s="${esc(r.symbol)}" data-n="${esc(r.name)}" data-sec="${esc(r.sector || '')}"><span><b>${esc(r.name)}</b><span class="small mut">${esc(r.symbol)}</span></span><span class="ex">${esc(r.exchange)}</span></button></li>`).join('') : '<li><button disabled><span class="mut">Inga träffar</span></button></li>';
       } catch (e) { $('results').innerHTML = `<li><button disabled><span class="mut">Sökningen misslyckades: ${esc(e.message)}</span></button></li>`; }
     }, 280);
   });
@@ -83,19 +85,21 @@
   $('results').addEventListener('click', e => {
     const b = e.target.closest('button[data-s]'); if (!b) return;
     $('results').innerHTML = ''; $('q').value = b.dataset.n; $('q').blur();
-    analyse(b.dataset.s, b.dataset.n);
+    analyse(b.dataset.s, b.dataset.n, b.dataset.sec);
   });
 
   /* ---------- Analys ---------- */
   let current = null;
-  async function analyse(symbol, name) {
+  const sectors = store.get('sectors', {});
+  async function analyse(symbol, name, sector) {
+    if (sector) { sectors[symbol] = sector; store.set('sectors', sectors); }
     show('analys');
     $('out').innerHTML = `<div class="loading"><div class="spin"></div>Hämtar kurser och räknar på ${esc(name || symbol)} …</div>`;
     try {
       const [d, idx] = await Promise.all([chart(symbol), indexSeries()]);
       const fx = await fxRate(d.currency);
       const a = Analys.analyze(d, idx, { cash: settings.cash, riskPct: settings.riskPct, fx });
-      current = { symbol, name: d.name || name || symbol, currency: d.currency || 'SEK', fx, a };
+      current = { symbol, name: d.name || name || symbol, currency: d.currency || 'SEK', fx, a, d, idx, sector: sectors[symbol] || '' };
       const w = store.get('watch', []); const wi = w.find(x => x.symbol === symbol);
       if (wi) { wi.light = a.verdict.light; wi.risk = a.risk.score; wi.at = today(); store.set('watch', w); }
       render();
@@ -159,7 +163,15 @@
         </div></div>
 
       <div class="card"><h3>Swing-upplägget, villkor för villkor</h3>
-        <ul class="checks">${a.checks.map(c => `<li>${c.ok ? ICON_OK : ICON_NO}<div>${c.text}${c.must ? ' <span class="small mut">(krav)</span>' : ''}<small class="num">${esc(c.val)}</small></div></li>`).join('')}</ul></div>
+        <ul class="checks">${a.checks.map(c => `<li>${c.ok ? ICON_OK : ICON_NO}<div>${c.text}${c.must ? ' <span class="small mut">(krav)</span>' : ''}<small class="num">${esc(String(c.val).replace(/(\d)\.(\d)/g, '$1,$2'))}</small></div></li>`).join('')}</ul></div>
+
+      <div class="card"><h3>Backtest: hur hade reglerna gått här?</h3>
+        <div class="btv" id="btv"><button aria-pressed="true" data-v="alla">Alla villkor</button><button aria-pressed="false" data-v="grund">Grundupplägget</button></div>
+        <div id="btOut"></div></div>
+
+      <div class="card"><h3>Om du köper: din portfölj</h3><div id="pfImpact"></div></div>
+
+      <div class="card"><h3>Nyheter om bolaget</h3><ul class="news" id="coNews"><li class="mut">${isDemo() ? 'Nyheter visas när Workern är kopplad.' : 'Hämtar …'}</li></ul></div>
 
       <div class="card fund"><h3>Din fundamentala koll</h3>
         <p class="small mut" style="margin:0 0 4px">Appen ser bara kurser. Kontrollera nyckeltalen hos din mäklare och bocka av. Sparas per aktie.</p>
@@ -169,6 +181,13 @@
       <div class="actions"><button id="watchBtn">${inWatch ? 'Ta bort från bevakning' : 'Lägg till bevakning'}</button><button class="pri" id="journalBtn">Jag köpte – spara i journal</button></div>`;
 
     drawChart();
+    renderBacktest('alla');
+    $('btv').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; $('btv').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); renderBacktest(b.dataset.v); });
+    $('pfImpact').innerHTML = portfolioHtml(Analys.portfolio(store.get('journal', []), settings.cash, { name: name + ' (nytt köp)', entry: a.price, stop: a.stop, shares: a.position.shares, fx: current.fx, sector: current.sector }), true);
+    if (!isDemo()) {
+      const q = name.replace(/\(publ\)|\b(AB|ASA|Oyj|plc|Ltd|Inc\.?|Corporation|Corp\.?|ser\. [A-C]|Series [A-C])\b/gi, '').replace(/\s+/g, ' ').trim();
+      api('/news?q=' + encodeURIComponent(q + ' aktie')).then(list => { if (current && current.symbol === symbol) $('coNews').innerHTML = newsHtml(list, 'Inga nyheter senaste veckan.'); }).catch(() => { $('coNews').innerHTML = '<li class="mut">Kunde inte hämta nyheter.</li>'; });
+    }
     const fundUpd = () => { const n = store.get('fund_' + symbol, []).length; $('fundMsg').innerHTML = n === FUND.length ? '<span style="color:var(--up)">Fundamentan är kontrollerad.</span>' : `<span style="color:var(--amb)">${FUND.length - n} punkter kvar att kontrollera innan köp.</span>`; };
     fundUpd();
     document.querySelector('.fund').addEventListener('change', e => {
@@ -183,7 +202,7 @@
     });
     $('journalBtn').addEventListener('click', () => {
       const j = store.get('journal', []);
-      j.unshift({ id: Date.now(), name, symbol, currency: current.currency, entry: +a.price.toFixed(2), stop0: +a.stop.toFixed(2), stop: +a.stop.toFixed(2), target: +a.target.toFixed(2), target2: +a.target2.toFixed(2), atr: +a.atr.toFixed(3), timeStop: a.hold.timeStop, shares: a.position.shares, fx: current.fx, date: today(), why: `Aktiekollen: ${a.verdict.title}, risk ${a.risk.score}/10` });
+      j.unshift({ id: Date.now(), name, symbol, sector: current.sector, currency: current.currency, entry: +a.price.toFixed(2), stop0: +a.stop.toFixed(2), stop: +a.stop.toFixed(2), target: +a.target.toFixed(2), target2: +a.target2.toFixed(2), atr: +a.atr.toFixed(3), timeStop: a.hold.timeStop, shares: a.position.shares, fx: current.fx, date: today(), why: `Aktiekollen: ${a.verdict.title}, risk ${a.risk.score}/10` });
       store.set('journal', j); sync(); show('journal');
     });
   }
@@ -214,6 +233,81 @@
     s.innerHTML = g;
   }
   const ro = new ResizeObserver(() => drawChart()); ro.observe(document.body);
+
+  /* ---------- Backtest ---------- */
+  function renderBacktest(variant) {
+    const out = $('btOut'); if (!out || !current) return;
+    const b = Analys.backtest(current.d, current.idx, variant);
+    if (!b) { out.innerHTML = '<p class="small mut">För kort historik för backtest.</p>'; return; }
+    const yrs = nf(b.years, 1);
+    if (!b.count) { out.innerHTML = `<p class="small" style="margin:0">Inga avslutade affärer på ${yrs} år med ${variant === 'alla' ? 'alla villkor. De är strikta, så det är vanligt. Prova Grundupplägget för fler signaler.' : 'grundupplägget.'}</p>`; return; }
+    const good = b.avgR > 0.15 && b.count >= 5, bad = b.avgR <= 0;
+    out.innerHTML = `<div class="bt">
+        <div class="pl"><span>Affärer på ${yrs} år</span><b class="num">${b.count}</b><small>Snitt ${nf(b.avgDays, 0)} handelsdagar</small></div>
+        <div class="pl"><span>Andel vinster</span><b class="num">${nf(b.winRate * 100, 0)} %</b></div>
+        <div class="pl ${b.avgR > 0 ? 'tgt' : 'stop'}"><span>Snitt per affär</span><b class="num">${b.avgR >= 0 ? '+' : ''}${nf(b.avgR, 2)} R</b></div>
+        <div class="pl ${b.totalR > 0 ? 'tgt' : 'stop'}"><span>Totalt</span><b class="num">${b.totalR >= 0 ? '+' : ''}${nf(b.totalR, 1)} R</b><small>Största nedgång ${nf(b.maxDdR, 1)} R</small></div>
+      </div>
+      <div class="fig" style="height:130px;margin-top:12px"><svg id="btSvg" role="img" aria-label="Resultatkurva i R"></svg></div>
+      <p class="small" style="margin:8px 0 0">${good ? '<span class="up">Reglerna har fungerat bra på den här aktien.</span>' : bad ? '<span class="dn">Reglerna har inte tjänat pengar på den här aktien. Var försiktig.</span>' : '<span class="mut">Blandat resultat, eller för få affärer för att dra slutsatser.</span>'} Med 1 % risk per affär motsvarar 1R ungefär 1 % av kassan. Historiken garanterar inget om framtiden.</p>
+      <details class="small" style="margin-top:8px"><summary>Visa affärerna</summary><ul class="list">${b.trades.slice().reverse().map(t => `<li><span>${new Date(t.date * 1000).toLocaleDateString('sv-SE')} · ${nf(t.entry)} → ${nf(t.exit)} · ${t.days} d · ${t.why}</span><b class="num ${t.r >= 0 ? 'up' : 'dn'}">${t.r >= 0 ? '+' : ''}${nf(t.r, 1)}R</b></li>`).join('')}</ul></details>`;
+    const s = $('btSvg'), W = s.clientWidth, H = s.clientHeight; if (!W) return;
+    const pts = [0, ...b.curve], lo = Math.min(0, ...pts), hi = Math.max(0.5, ...pts), X = i => 4 + i / Math.max(1, pts.length - 1) * (W - 52), Y = v => 6 + (hi - v) / (hi - lo) * (H - 12);
+    s.innerHTML = `<line x1="4" x2="${W - 48}" y1="${Y(0)}" y2="${Y(0)}" stroke="${css('--mut')}" stroke-dasharray="3 3"/><path d="${pts.map((v, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join('')}" fill="none" stroke="${b.totalR >= 0 ? css('--up') : css('--dn')}" stroke-width="2.2"/><text x="${W - 44}" y="${Y(pts[pts.length - 1]) + 4}" font-size="12" fill="${css('--ink')}">${b.totalR >= 0 ? '+' : ''}${nf(b.totalR, 1)}R</text>`;
+  }
+
+  /* ---------- Portföljrisk ---------- */
+  function portfolioHtml(p, isImpact) {
+    const cash = settings.cash || 0;
+    const lim = 0.06, w = Math.min(1, p.riskPct / 0.1);
+    const col = p.riskPct > lim ? 'var(--dn)' : p.riskPct > lim * 0.7 ? 'var(--amb)' : 'var(--up)';
+    if (!p.count) return '<p class="small mut" style="margin:0">Inga öppna affärer.</p>';
+    return `<div class="bt">
+        <div class="pl"><span>${isImpact ? 'Total risk efter köpet' : 'Total risk just nu'}</span><b class="num" style="color:${col}">${nf(p.riskPct * 100, 1)} %</b><small>${kr(p.totalRisk)} om alla stop slår till</small></div>
+        <div class="pl"><span>Investerat</span><b class="num">${nf(p.exposurePct * 100, 0)} %</b><small>${kr(p.exposure)} av ${kr(cash)}</small></div>
+      </div>
+      <div class="riskbar" aria-hidden="true"><i style="width:${w * 100}%;background:${col}"></i><u style="left:${lim / 0.1 * 100}%"></u></div>
+      <div class="small mut">Strecket = gränsen 6 % av kassan. ${p.count} ${p.count === 1 ? 'position' : 'positioner'}${isImpact ? ' inklusive det nya köpet' : ''}.</div>
+      ${p.warn.length ? `<ul class="small" style="color:var(--amb);padding-left:18px;margin:10px 0 0">${p.warn.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '<p class="small up" style="margin:10px 0 0">Portföljen följer reglerna.</p>'}
+      ${!isImpact ? `<ul class="list small" style="margin-top:8px">${p.rows.map(r => `<li><span>${esc(r.name)}<br><span class="mut">${esc(r.sector)}</span></span><span class="num" style="text-align:right">${kr(r.val)}<br><span class="mut">risk ${kr(r.risk)}</span></span></li>`).join('')}</ul>` : ''}`;
+  }
+  function renderPortfolio() { $('pf').innerHTML = portfolioHtml(Analys.portfolio(store.get('journal', []), settings.cash), false); }
+
+  /* ---------- Idag ---------- */
+  const ago = t => { const m = Math.round((Date.now() - t) / 60000); return m < 60 ? `${Math.max(1, m)} min sedan` : m < 1440 ? `${Math.round(m / 60)} tim sedan` : `${Math.round(m / 1440)} d sedan`; };
+  function newsHtml(list, empty) {
+    return (list && list.length) ? list.map(n => `<li><a href="${esc(n.link)}" target="_blank" rel="noopener">${esc(n.title)}</a><small>${esc(n.source)}${n.time ? ' · ' + ago(n.time) : ''}</small></li>`).join('') : `<li class="mut">${empty}</li>`;
+  }
+  function spark(arr, up) {
+    if (!arr || arr.length < 2) return '';
+    const lo = Math.min(...arr), hi = Math.max(...arr), X = i => i / (arr.length - 1) * 100, Y = v => 24 - (v - lo) / ((hi - lo) || 1) * 22;
+    return `<svg viewBox="0 0 100 26" preserveAspectRatio="none" aria-hidden="true"><path d="${arr.map((v, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join('')}" fill="none" stroke="${up ? css('--up') : css('--dn')}" stroke-width="1.6" vector-effect="non-scaling-stroke"/></svg>`;
+  }
+  function demoMarket() {
+    const names = [['^OMX', 'OMXS30'], ['^GSPC', 'S&P 500 (USA)'], ['^IXIC', 'Nasdaq (USA)'], ['^GDAXI', 'DAX (Tyskland)'], ['^N225', 'Nikkei (Japan)'], ['USDSEK=X', 'Dollar i kronor']];
+    const indices = names.map(([symbol, name], i) => { const d = Analys.demoSeries(40 + i, 0.0004), c = d.c, n = c.length; return { symbol, name, price: c[n - 1], chg1d: c[n - 1] / c[n - 2] - 1, spark: c.slice(-30) }; });
+    const cands = DEMO.map(x => ({ sym: x.symbol, name: x.name, ...Analys.screen(Analys.demoSeries(x.seed, x.drift), Analys.demoSeries(99, 0.0004), { dayFraction: 0.6 }) })).sort((a, b) => b.score - a.score).filter(c => c.score >= 2);
+    return { indices, summary: 'Demoläge: påhittade siffror. Koppla Workern under Inställningar för riktig marknadsdata och nyheter.', candidates: cands, up: [...cands].sort((a, b) => b.chg1d - a.chg1d).slice(0, 3), down: [...cands].sort((a, b) => a.chg1d - b.chg1d).slice(0, 3), screenedCount: cands.length };
+  }
+  let idagAt = 0;
+  async function renderIdag(force) {
+    if (!force && Date.now() - idagAt < 5 * 60e3 && $('mIx').innerHTML) return;
+    idagAt = Date.now();
+    let m;
+    try { m = isDemo() ? demoMarket() : await api('/market'); }
+    catch (e) { $('mSum').innerHTML = `<span class="dn">Kunde inte hämta marknaden: ${esc(e.message)}</span>`; return; }
+    $('mSum').textContent = m.summary || '';
+    $('mIx').innerHTML = m.indices.filter(x => !x.error).map(x => `<div class="ix"><span>${esc(x.name)}</span><b class="num">${nf(x.price, x.price < 50 ? 2 : 0)}</b><span class="num ${x.chg1d >= 0 ? 'up' : 'dn'}">${x.chg1d >= 0 ? '+' : ''}${nf(x.chg1d * 100, 2)} %</span>${spark(x.spark, (x.spark || [])[x.spark.length - 1] >= (x.spark || [])[0])}</div>`).join('');
+    $('mUpd').textContent = isDemo() ? '' : `Kurser fördröjda cirka 15 min. Screenern har skannat ${m.screenedCount} aktier${m.screenUpdatedAt ? ', senast ' + ago(Date.parse(m.screenUpdatedAt)) : ''}.`;
+    const cands = (m.candidates || []);
+    $('mCand').innerHTML = cands.length ? cands.map(c => `<li><button data-s="${esc(c.sym)}" data-n="${esc(c.name)}"><span><b>${esc(c.name)}</b><br><span class="small mut num">${nf(c.price)} · <span class="${c.chg1d >= 0 ? 'up' : 'dn'}">${c.chg1d >= 0 ? '+' : ''}${nf(c.chg1d * 100, 1)} %</span> · risk ${esc(c.risk)}/10</span></span><span class="score">${esc(c.score)}<span class="small mut"> p</span></span><span class="chips">${c.reasons.map(r => `<span class="chip">${esc(r)}</span>`).join('')}</span></button></li>`).join('')
+      : `<li class="mut small">${isDemo() ? '' : 'Inget sticker ut just nu, eller så har screenern inte hunnit skanna än. Den går igenom 20 aktier var 15:e minut under börsdagen.'}</li>`;
+    const mv = arr => (arr || []).map(x => `<li><button data-s="${esc(x.sym)}" data-n="${esc(x.name)}">${esc(x.name)}</button><span class="num ${x.chg1d >= 0 ? 'up' : 'dn'}">${x.chg1d >= 0 ? '+' : ''}${nf(x.chg1d * 100, 1)} %</span></li>`).join('') || '<li class="mut">–</li>';
+    $('mUp').innerHTML = mv(m.up); $('mDn').innerHTML = mv(m.down);
+    if (isDemo()) $('mNews').innerHTML = '<li class="mut">Nyheter visas när Workern är kopplad.</li>';
+    else api('/news').then(l => $('mNews').innerHTML = newsHtml(l, 'Inga nyheter hittades.')).catch(() => $('mNews').innerHTML = '<li class="mut">Kunde inte hämta nyheter.</li>');
+  }
+  ['mCand', 'mUp', 'mDn'].forEach(id => $(id).addEventListener('click', e => { const b = e.target.closest('button[data-s]'); if (b) { $('q').value = b.dataset.n; analyse(b.dataset.s, b.dataset.n); } }));
 
   /* ---------- Bevakning ---------- */
   function renderWatch() {
@@ -341,7 +435,9 @@
   demoTag(); pull();
 
   /* Djuplänk: ?s=VOLV-B.ST */
-  const qs = new URLSearchParams(location.search).get('s'); if (qs) analyse(qs, qs);
+  const qs = new URLSearchParams(location.search).get('s');
+  if (qs) analyse(qs, qs);
+  else { const h = location.hash.slice(1); show(['analys', 'bevakning', 'journal', 'installningar'].includes(h) ? h : 'idag'); }
 
   /* Offline-stöd */
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => { });

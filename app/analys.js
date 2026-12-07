@@ -209,6 +209,116 @@
     };
   }
 
+  /* ---------- Screener: hur intressant är aktien just nu? ----------
+     opts.dayFraction: hur stor del av handelsdagen som gått (för volym under dagen). */
+  function screen(raw, idx, opts = {}) {
+    const a = analyze(raw, idx, opts);
+    const d = clean(raw), n = d.c.length, v = d.v;
+    const avgVol = mean(v.slice(n - 21, n - 1)) || 1;
+    const frac = clamp(opts.dayFraction == null ? 1 : opts.dayFraction, 0.1, 1);
+    const volRatio = v[n - 1] / (avgVol * frac);
+    const prevHigh = Math.max(...d.h.slice(n - 252, n - 1));
+    const ck = id => a.checks.find(x => x.id === id).ok;
+    const reasons = []; let score = 0;
+    const r = (pts, txt) => { score += pts; if (txt) reasons.push(txt); };
+    if (a.verdict.light === 'gron') r(5, 'Köpläge enligt reglerna');
+    else if (ck('trend') && ck('pull') && ck('turn')) r(3, 'Rekyl mot MA50 i upptrend som vänder upp');
+    if (ck('trend') && a.price >= prevHigh) r(2, 'Nytt 52-veckorshögsta');
+    if (volRatio >= 2) r(2, `Ovanligt hög volym (${volRatio.toFixed(1).replace('.', ',')}×)`);
+    if (a.rs3m != null && a.rs3m > 0.05) r(1, `Starkare än börsen (+${(a.rs3m * 100).toFixed(0)} %)`);
+    if (Math.abs(a.chg1d) >= 0.03) r(1, `Stor rörelse idag (${a.chg1d >= 0 ? '+' : ''}${(a.chg1d * 100).toFixed(1).replace('.', ',')} %)`);
+    if (!ck('trend')) score -= 3;
+    if (!ck('liq')) score -= 3;
+    if (a.risk.score >= 8) score -= 2;
+    return { score, reasons, light: a.verdict.light, price: a.price, chg1d: a.chg1d, volRatio, risk: a.risk.score, stop: a.stop, target: a.target, rs3m: a.rs3m };
+  }
+
+  /* ---------- Backtest: hur hade reglerna gått på den här aktien? ----------
+     Simulerar en affär i taget. Köp på stängning signaldagen. Stop: stöd eller 2 ATR.
+     Sälj hälften vid 2R, resten vid 3R eller släpande stop 2 ATR under högsta stängning.
+     Tidsstopp om mål 1 inte nåtts. Variant 'alla' = alla villkor utom riskbetyget,
+     variant 'grund' = upptrend + nära MA50 + vänt upp. */
+  function backtest(raw, idx, variant = 'alla') {
+    const d = clean(raw), n = d.c.length, c = d.c;
+    if (n < 260) return null;
+    const m50 = sma(c, 50), m200 = sma(c, 200), R = rsi(c), A_ = atr(d.h, d.l, c);
+    let imap = null;
+    if (idx) { const ic = clean(idx), im = sma(ic.c, 200); imap = new Map(); ic.t.forEach((t, i) => imap.set(Math.floor(t / 86400), { c: ic.c[i], m: im[i], i, arr: ic.c })); }
+    const day = t => Math.floor(t / 86400);
+    const trades = []; let i = 220;
+    while (i < n - 1) {
+      const p = c[i], at = A_[i];
+      const trend = p > m200[i] && m200[i] > m200[i - 20];
+      const pull = p >= m50[i] * 0.97 && p <= m50[i] * 1.06;
+      const turn = p > c[i - 3];
+      let ok = trend && pull && turn;
+      let stop = p - 2 * at;
+      const lowWin = d.l.slice(i - 40, i + 1), hiWin = d.h.slice(i - 130, i);
+      const sup = Math.min(...lowWin.slice(-15));
+      if (p - (sup - 0.25 * at) >= at && p - (sup - 0.25 * at) <= 3 * at) stop = sup - 0.25 * at;
+      const Rk = p - stop;
+      if (ok && variant === 'alla') {
+        const liq = mean(c.slice(i - 59, i + 1).map((x, k) => x * d.v[i - 59 + k])) >= 1e6;
+        const rsiOk = R[i] >= 35 && R[i] <= 65;
+        const res = hiWin.filter(h => h > p * 1.005);
+        const rr = res.length ? (Math.min(...res) - p) / Rk : 9;
+        let mkt = true, rs = true;
+        const ix = imap && imap.get(day(d.t[i]));
+        if (ix && ix.m) { mkt = ix.c > ix.m; if (ix.i >= 63) rs = (p / c[i - 63]) / (ix.c / ix.arr[ix.i - 63]) > 1; }
+        ok = liq && rsiOk && rr >= 2 && mkt && rs;
+      }
+      if (!ok || !(Rk > 0)) { i++; continue; }
+      const k = 2 * Rk / at, tStop = Math.round(k * k * 1.5);
+      const t1 = p + 2 * Rk, t2 = p + 3 * Rk;
+      let curStop = stop, half = false, hiClose = p, result = 0, j = i + 1, exitP = null, why = '';
+      for (; j < n; j++) {
+        const o = d.o[j], h = d.h[j], l = d.l[j], cl = c[j];
+        if (l <= curStop) { exitP = Math.min(o, curStop); why = half ? 'Släpande stop' : (curStop >= p ? 'Stop på köppris' : 'Stop loss'); break; }
+        if (!half && h >= t1) { half = true; result += 0.5 * 2; curStop = Math.max(curStop, p); }
+        if (half && h >= t2) { exitP = t2; why = 'Mål 2'; break; }
+        if (!half && h >= p + Rk) curStop = Math.max(curStop, p);
+        hiClose = Math.max(hiClose, cl);
+        if (half) curStop = Math.max(curStop, hiClose - 2 * A_[j]);
+        if (!half && j - i >= tStop) { exitP = cl; why = 'Tidsstopp'; break; }
+      }
+      if (exitP == null) { exitP = c[n - 1]; why = 'Öppen'; j = n - 1; }
+      const rest = half ? 0.5 : 1;
+      result += rest * (exitP - p) / Rk;
+      trades.push({ in: i, out: j, entry: p, exit: exitP, r: result, why, date: d.t[i], days: j - i });
+      i = j + 1;
+    }
+    const closed = trades.filter(t => t.why !== 'Öppen');
+    const rs = closed.map(t => t.r);
+    let eq = 0, peak = 0, mdd = 0; const curve = [];
+    for (const t of closed) { eq += t.r; peak = Math.max(peak, eq); mdd = Math.max(mdd, peak - eq); curve.push(eq); }
+    return {
+      variant, trades, count: closed.length,
+      winRate: closed.length ? rs.filter(x => x > 0).length / closed.length : null,
+      avgR: rs.length ? mean(rs) : null, totalR: rs.reduce((s, x) => s + x, 0), maxDdR: mdd,
+      avgDays: closed.length ? mean(closed.map(t => t.days)) : null, curve,
+      years: (d.t[n - 1] - d.t[220]) / 86400 / 365
+    };
+  }
+
+  /* ---------- Portföljrisk för öppna affärer ---------- */
+  function portfolio(trades, cash, extra) {
+    const open = trades.filter(t => t.exit == null).concat(extra ? [extra] : []);
+    const rows = open.map(t => {
+      const fx = t.fx || 1, val = t.entry * t.shares * fx;
+      const risk = Math.max(0, (t.entry - t.stop) * t.shares * fx);
+      return { name: t.name, sector: t.sector || 'Okänd bransch', val, risk, pct: cash ? val / cash : 0, extra: t === extra };
+    });
+    const totalRisk = rows.reduce((s, r) => s + r.risk, 0), exposure = rows.reduce((s, r) => s + r.val, 0);
+    const sectors = {}; rows.forEach(r => { sectors[r.sector] = (sectors[r.sector] || 0) + 1; });
+    const warn = [];
+    if (cash && totalRisk / cash > 0.06) warn.push(`Total risk ${(totalRisk / cash * 100).toFixed(1).replace('.', ',')} % av kassan. Håll den under 6 %.`);
+    if (rows.length > 8) warn.push(`${rows.length} öppna positioner. Max 5–8 för att hinna följa dem.`);
+    rows.filter(r => r.pct > 0.15).forEach(r => warn.push(`${r.name} är ${(r.pct * 100).toFixed(0)} % av kassan. Max 10–15 % per aktie.`));
+    Object.entries(sectors).filter(([s, k]) => k > 3 && s !== 'Okänd bransch').forEach(([s, k]) => warn.push(`${k} aktier i ${s}. Max 2–3 per bransch.`));
+    if (cash && exposure > cash) warn.push('Positionerna är värda mer än kassan. Kontrollera kassabeloppet i Inställningar.');
+    return { rows, count: rows.length, totalRisk, riskPct: cash ? totalRisk / cash : 0, exposure, exposurePct: cash ? exposure / cash : 0, sectors, warn };
+  }
+
   /* Larm för en öppen affär. trade: {entry, stop0, stop, target, target2, atr, date, timeStop}
      q: {price, highClose (högsta stängning sedan köpet), days (handelsdagar sedan köpet)}
      flags: vilka larm som redan skickats. Returnerar nya larm och uppdaterade flaggor. */
@@ -228,7 +338,7 @@
     return { alerts: out, flags: f, rNow };
   }
 
-  const api = { clean, sma, rsi, atr, maxDrawdown, beta, pivots, riskScore, analyze, demoSeries, journalStats, fmtMkr, tradeAlerts };
+  const api = { clean, sma, rsi, atr, maxDrawdown, beta, pivots, riskScore, analyze, demoSeries, journalStats, fmtMkr, tradeAlerts, screen, backtest, portfolio };
   root.Analys = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -10,7 +10,9 @@
      GET  /sync      (header X-Key)          -> {trades, watch, scan, savedAt}
      PUT  /sync      (header X-Key)          <- {trades, watch, appUrl}
      POST /test      (header X-Key)          -> skickar en testnotis
-     POST /run?mode=intraday|evening (X-Key) -> kör en kontroll direkt
+     POST /run?mode=intraday|evening|screen|morning (X-Key) -> kör en kontroll direkt
+     GET  /market                            -> världsbörserna + screenerns fynd
+     GET  /news?q=Volvo                      -> nyheter (Google Nyheter), utan q: marknaden
 
    Hemligheter (Settings -> Variables and secrets, typ Secret):
      SYNC_KEY    lång slumpad nyckel som du även skriver in i appen
@@ -18,6 +20,7 @@
    Bindning: KV-namespace med namnet DB (se wrangler.toml).
 */
 import '../app/analys.js';
+import { UNIVERSE, MARKETS, NEWS_QUERIES } from './universe.js';
 const A = globalThis.Analys;
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
@@ -68,8 +71,8 @@ export default {
           return json({ ok: true });
         }
         if (url.pathname === '/run' && request.method === 'POST') {
-          const mode = url.searchParams.get('mode') === 'evening' ? 'evening' : 'intraday';
-          const res = mode === 'evening' ? await evening(env, true) : await intraday(env, true);
+          const mode = ['evening', 'screen', 'morning'].includes(url.searchParams.get('mode')) ? url.searchParams.get('mode') : 'intraday';
+          const res = mode === 'evening' ? await evening(env, true) : mode === 'screen' ? await screenBatch(env, null, true) : mode === 'morning' ? await morning(env, true) : await intraday(env, true);
           return json({ ok: true, mode, ...res });
         }
         return json({ error: 'Okänd metod' }, 405);
@@ -88,7 +91,7 @@ export default {
         const y = await yahoo(`https://query2.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(q)}&quotesCount=10&newsCount=0&listsCount=0&lang=sv-SE&region=SE`);
         const quotes = (y.quotes || [])
           .filter(x => x.symbol && ['EQUITY', 'ETF', 'INDEX'].includes(x.quoteType))
-          .map(x => ({ symbol: x.symbol, name: x.longname || x.shortname || x.symbol, exchange: x.exchDisp || x.exchange || '', type: x.quoteType }))
+          .map(x => ({ symbol: x.symbol, name: x.longname || x.shortname || x.symbol, exchange: x.exchDisp || x.exchange || '', type: x.quoteType, sector: x.sectorDisp || x.sector || '' }))
           .sort((a, b) => (b.symbol.endsWith('.ST') ? 1 : 0) - (a.symbol.endsWith('.ST') ? 1 : 0));
         res = json(quotes, 200, true);
       } else if (url.pathname === '/chart') {
@@ -96,8 +99,13 @@ export default {
         if (!/^[\^A-Za-z0-9.\-=]{1,20}$/.test(symbol)) return json({ error: 'Ogiltig symbol' }, 400);
         const range = ['5d', '1mo', '3mo', '6mo', '1y', '2y', '3y', '5y'].includes(url.searchParams.get('range')) ? url.searchParams.get('range') : '3y';
         res = json(await chart(symbol, range), 200, true);
+      } else if (url.pathname === '/market') {
+        res = json(await market(env), 200, true);
+      } else if (url.pathname === '/news') {
+        const q = (url.searchParams.get('q') || '').trim().slice(0, 80);
+        res = json(q ? await news(q, 8) : await marketNews(), 200, true);
       } else {
-        return json({ ok: true, endpoints: ['/search?q=', '/chart?symbol=', '/sync', '/test', '/run'] });
+        return json({ ok: true, endpoints: ['/search?q=', '/chart?symbol=', '/market', '/news?q=', '/sync', '/test', '/run'] });
       }
       ctx.waitUntil(cache.put(cacheKey, res.clone()));
       return res;
@@ -168,13 +176,17 @@ function quoteForTrade(d, trade) {
 
 /* ---------- Under börsdagen: kolla öppna affärer ---------- */
 async function intraday(env, force) {
-  if (!force && !stockholmNow().open) return { skipped: 'Börsen är stängd' };
+  const now = stockholmNow();
+  if (!force && !now.open) {
+    // Morgonbrevet går ut mellan 08:15 och 09:00 på vardagar
+    if (!['Sat', 'Sun'].includes(now.weekday) && now.mins >= 8 * 60 + 15 && now.mins < 9 * 60) return morning(env, false);
+    return { skipped: 'Börsen är stängd' };
+  }
   const state = await env.DB.get('state', 'json');
   const trades = openTrades(state);
-  if (!trades.length) return { checked: 0, sent: 0 };
   const flags = (await env.DB.get('flags', 'json')) || {};
   let sent = 0;
-  for (const t of trades.slice(0, 30)) {
+  for (const t of trades.slice(0, 15)) {
     try {
       const d = await chart(t.symbol, '3mo');
       const q = quoteForTrade(d, t);
@@ -186,8 +198,122 @@ async function intraday(env, force) {
       }
     } catch (e) { /* hoppa över en aktie som inte gick att hämta */ }
   }
-  await env.DB.put('flags', JSON.stringify(flags));
-  return { checked: trades.length, sent };
+  if (trades.length) await env.DB.put('flags', JSON.stringify(flags));
+  const sc = await screenBatch(env, state, false);
+  return { checked: trades.length, sent: sent + (sc.sent || 0), screened: sc.screened };
+}
+
+/* ---------- Screener: skannar universumet i omgångar om 20 aktier ---------- */
+const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Stockholm' });
+async function screenBatch(env, state, force) {
+  state = state || await env.DB.get('state', 'json');
+  const now = stockholmNow();
+  const dayFraction = now.open ? Math.min(1, Math.max(0.1, (now.mins - 9 * 60) / 510)) : 1;
+  const cursor = (await env.DB.get('screenCursor', 'json')) || 0;
+  const scr = (await env.DB.get('screen', 'json')) || { items: {} };
+  const daily = await getDaily(env);
+  let idx = null; try { idx = await chart(INDEX, '3y'); } catch (e) { }
+  const batch = [];
+  for (let k = 0; k < 20 && k < UNIVERSE.length; k++) batch.push(UNIVERSE[(cursor + k) % UNIVERSE.length]);
+  let sent = 0;
+  for (const sym of batch) {
+    try {
+      const d = await chart(sym, '3y');
+      const r = A.screen(d, idx, { dayFraction, cash: 50000, riskPct: 1 });
+      scr.items[sym] = { ...r, name: d.name || sym, at: new Date().toISOString() };
+      if (r.score >= 6 && !daily.alerted.includes(sym) && daily.alerted.length < 3 && (state && state.appUrl !== undefined || force)) {
+        daily.alerted.push(sym);
+        await notify(env, { title: `Kolla in: ${d.name || sym}`, msg: `${r.reasons.join('. ')}. Kurs ${f2(r.price)} (${pct(r.chg1d)} idag), riskbetyg ${r.risk}/10. Öppna analysen innan du gör något.`, prio: 3, tags: ['mag'], click: clickUrl(state, sym) });
+        sent++;
+      }
+    } catch (e) { /* symbolen saknas eller Yahoo svarade inte */ }
+  }
+  scr.updatedAt = new Date().toISOString();
+  await env.DB.put('screen', JSON.stringify(scr));
+  await env.DB.put('screenCursor', JSON.stringify((cursor + batch.length) % UNIVERSE.length));
+  await env.DB.put('daily', JSON.stringify(daily));
+  return { screened: batch.length, sent };
+}
+async function getDaily(env) {
+  const d = (await env.DB.get('daily', 'json')) || {};
+  return d.date === today() ? d : { date: today(), alerted: [], morning: false };
+}
+function topCandidates(scr, n = 5) {
+  return Object.entries((scr && scr.items) || {}).map(([sym, x]) => ({ sym, ...x }))
+    .filter(x => x.score >= 4 && Date.now() - Date.parse(x.at) < 4 * 86400e3)
+    .sort((a, b) => b.score - a.score || (b.rs3m || 0) - (a.rs3m || 0)).slice(0, n);
+}
+const f2 = x => Number(x).toLocaleString('sv-SE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const pct = x => (x >= 0 ? '+' : '−') + Math.abs(x * 100).toFixed(1).replace('.', ',') + ' %';
+
+/* ---------- Världsmarknaden ---------- */
+async function market(env) {
+  const indices = await Promise.all(MARKETS.map(async m => {
+    try {
+      const d = await chart(m.symbol, '1y');
+      const c = d.c.filter(x => x != null), n = c.length, price = d.price || c[n - 1];
+      const ma200 = n >= 200 ? c.slice(-200).reduce((s, x) => s + x, 0) / 200 : null;
+      return { ...m, price, chg1d: price / c[n - 2] - 1, chg5d: price / c[Math.max(0, n - 6)] - 1, chg1m: price / c[Math.max(0, n - 22)] - 1, trendUp: ma200 ? price > ma200 : null, spark: c.slice(-30) };
+    } catch (e) { return { ...m, error: true }; }
+  }));
+  const scr = env.DB ? await env.DB.get('screen', 'json') : null;
+  const items = Object.entries((scr && scr.items) || {}).map(([sym, x]) => ({ sym, ...x })).filter(x => Date.now() - Date.parse(x.at) < 4 * 86400e3);
+  const movers = [...items].sort((a, b) => b.chg1d - a.chg1d);
+  return {
+    indices, summary: summarize(indices),
+    candidates: topCandidates(scr, 8), up: movers.slice(0, 5), down: movers.slice(-5).reverse(),
+    screenedCount: items.length, screenUpdatedAt: scr && scr.updatedAt
+  };
+}
+function summarize(ix) {
+  const g = s => ix.find(x => x.symbol === s && !x.error);
+  const p = (s, label) => { const x = g(s); return x ? `${label} ${pct(x.chg1d)}` : null; };
+  const omx = g('^OMX'), spx = g('^GSPC');
+  const parts = [];
+  if (omx) parts.push(`Stockholmsbörsen (OMXS30) ${pct(omx.chg1d)} senast och ${pct(omx.chg1m)} på en månad, ${omx.trendUp ? 'i upptrend över MA200' : 'under MA200, alltså svag trend'}.`);
+  const us = [p('^GSPC', 'S&P 500'), p('^IXIC', 'Nasdaq')].filter(Boolean); if (us.length) parts.push(`USA: ${us.join(', ')}.`);
+  const eu = [p('^GDAXI', 'DAX'), p('^STOXX50E', 'Euro Stoxx 50')].filter(Boolean); if (eu.length) parts.push(`Europa: ${eu.join(', ')}.`);
+  const as = [p('^N225', 'Nikkei'), p('^HSI', 'Hang Seng')].filter(Boolean); if (as.length) parts.push(`Asien: ${as.join(', ')}.`);
+  const usd = g('USDSEK=X'); if (usd) parts.push(`Dollarn kostar ${f2(usd.price)} kr (${pct(usd.chg1d)}).`);
+  const oil = g('BZ=F'), gold = g('GC=F'); if (oil || gold) parts.push([oil && `Olja ${pct(oil.chg1d)}`, gold && `guld ${pct(gold.chg1d)}`].filter(Boolean).join(', ') + '.');
+  if (omx && spx) parts.push(omx.trendUp && spx.trendUp ? 'Båda börserna är i upptrend, ett bra läge för swingköp.' : 'Minst en av de stora börserna är i nedtrend. Var extra selektiv och överväg halv risk.');
+  return parts.join(' ');
+}
+
+/* ---------- Nyheter från Google Nyheter (RSS) ---------- */
+async function news(q, n = 8) {
+  const r = await fetch(`https://news.google.com/rss/search?q=${encodeURIComponent(q)}+when:7d&hl=sv&gl=SE&ceid=SE:sv`, { headers: { 'User-Agent': UA } });
+  if (!r.ok) return [];
+  const xml = await r.text();
+  const dec = s => s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").trim();
+  const tag = (it, t) => { const m = it.match(new RegExp(`<${t}[^>]*>([\\s\\S]*?)</${t}>`)); return m ? dec(m[1]) : ''; };
+  return [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, n).map(m => {
+    const it = m[1], source = tag(it, 'source'); let title = tag(it, 'title');
+    if (source && title.endsWith(' - ' + source)) title = title.slice(0, -(source.length + 3));
+    return { title, link: tag(it, 'link'), source, time: Date.parse(tag(it, 'pubDate')) || null };
+  });
+}
+async function marketNews() {
+  const lists = await Promise.all(NEWS_QUERIES.map(q => news(q, 8).catch(() => [])));
+  const seen = new Set(), out = [];
+  lists.flat().sort((a, b) => (b.time || 0) - (a.time || 0)).forEach(x => { const k = x.title.toLowerCase().slice(0, 60); if (!seen.has(k)) { seen.add(k); out.push(x); } });
+  return out.slice(0, 15);
+}
+
+/* ---------- Morgonbrev ---------- */
+async function morning(env, force) {
+  const daily = await getDaily(env);
+  if (daily.morning && !force) return { skipped: 'Redan skickat idag' };
+  const state = await env.DB.get('state', 'json');
+  const m = await market(env);
+  const top = m.candidates.slice(0, 3);
+  const lines = [m.summary];
+  if (top.length) lines.push('', 'Kolla in idag:', ...top.map(x => `• ${x.name}: ${x.reasons.join(', ')}`));
+  const open = openTrades(state);
+  if (open.length) lines.push('', `Du har ${open.length} öppna affärer. Larm kommer under dagen.`);
+  await notify(env, { title: 'God morgon – börsen idag', msg: lines.join('\n'), prio: 3, tags: ['sunrise'], click: state && state.appUrl ? state.appUrl + '#idag' : undefined });
+  daily.morning = true; await env.DB.put('daily', JSON.stringify(daily));
+  return { sent: 1 };
 }
 
 /* ---------- Efter stängning: skanna bevakning + daglig sammanfattning ---------- */
@@ -215,7 +341,6 @@ async function evening(env, force) {
   }
   await env.DB.put('scan', JSON.stringify(scan));
 
-  const f2 = x => Number(x).toFixed(2).replace('.', ',');
   let sent = 0;
   for (const g of greens) {
     await notify(env, { title: `Köpläge: ${g.name}`, msg: `Alla villkor uppfyllda vid stängning ${f2(g.a.price)}. Stop loss ${f2(g.a.stop)}, mål 1 ${f2(g.a.target)}, ${g.a.position.shares} aktier. Riskbetyg ${g.a.risk.score}/10. Kontrollera fundamentan innan du köper.`, prio: 4, tags: ['green_circle'], click: clickUrl(state, g.sym) });
@@ -238,5 +363,7 @@ async function evening(env, force) {
     }
     if (lines.length) { await notify(env, { title: `Dagens läge: ${open.length} öppna affärer`, msg: lines.join('\n'), prio: 2, tags: ['clipboard'], click: state.appUrl }); sent++; }
   }
+  const top = topCandidates(await env.DB.get('screen', 'json'), 3);
+  if (top.length) { await notify(env, { title: 'Att titta på inför imorgon', msg: top.map(x => `• ${x.name} (${f2(x.price)}): ${x.reasons.join(', ')}`).join('\n'), prio: 2, tags: ['mag'], click: state.appUrl ? state.appUrl + '#idag' : undefined }); sent++; }
   return { scanned: symbols.length, greens: greens.length, warnings: warnings.length, sent };
 }

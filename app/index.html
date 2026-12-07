@@ -96,7 +96,29 @@ main{max-width:760px;margin:0 auto;padding:16px}
 .disc{font-size:12px;color:var(--mut);text-align:center;margin:18px 6px}
 dialog{border:0;border-radius:18px;background:var(--card);color:var(--ink);padding:20px;width:min(92vw,420px)}
 dialog::backdrop{background:rgba(5,10,30,.5)}
-@media (max-width:380px){.plan,.kv,.form,.stats{grid-template-columns:minmax(0,1fr)}}
+.tabs{grid-template-columns:repeat(5,1fr)}
+.sum{font-size:16px;line-height:1.55}
+.ixg{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.ix{background:var(--zone);border-radius:14px;padding:10px 12px;display:grid;gap:2px}
+.ix span{font-size:12px;color:var(--mut)}.ix b{font-size:16px}.ix svg{width:100%;height:26px}
+.up{color:var(--up)}.dn{color:var(--dn)}
+.cand{list-style:none;margin:0;padding:0}
+.cand li button{all:unset;box-sizing:border-box;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;width:100%;padding:12px 0;border-bottom:1px solid var(--line);cursor:pointer}
+.cand li:last-child button{border-bottom:0}.cand li button:focus-visible{outline:3px solid var(--cobt)}
+.chips{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px}
+.chip{font-size:12px;background:var(--zone);color:var(--cobt);border-radius:999px;padding:3px 9px}
+.score{font-weight:700;font-size:18px;color:var(--cobt);text-align:right}
+.movers{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.mv{list-style:none;margin:0;padding:0;font-size:14px}.mv li{display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid var(--line)}
+.mv li button{all:unset;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.news{list-style:none;margin:0;padding:0}.news li{padding:10px 0;border-bottom:1px solid var(--line)}.news li:last-child{border-bottom:0}
+.news a{color:var(--ink);text-decoration:none;font-weight:500}.news a:hover{text-decoration:underline}
+.news small{display:block;color:var(--mut);font-size:12px;margin-top:2px}
+.bt{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.btv{display:flex;gap:6px;margin-bottom:12px}.btv button[aria-pressed=true]{background:var(--cob);color:#fff;border-color:var(--cob)}
+.riskbar{height:14px;border-radius:7px;background:var(--line);overflow:hidden;position:relative;margin:8px 0 4px}
+.riskbar i{position:absolute;top:0;bottom:0;left:0}.riskbar u{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--ink)}
+@media (max-width:380px){.movers{grid-template-columns:minmax(0,1fr)}.plan,.kv,.form,.stats{grid-template-columns:minmax(0,1fr)}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -107,8 +129,16 @@ dialog::backdrop{background:rgba(5,10,30,.5)}
 </div></header>
 
 <main>
+  <!-- IDAG -->
+  <section class="view" id="v-idag">
+    <div class="card" style="margin-top:-30px"><h3>Börsen just nu</h3><p class="sum" id="mSum"><span class="mut">Hämtar marknaden …</span></p><div class="ixg" id="mIx"></div><p class="small mut" id="mUpd" style="margin:10px 0 0"></p></div>
+    <div class="card"><h3>Kolla in dessa</h3><p class="small mut" style="margin:0 0 4px">Aktier på Stockholmsbörsen som just nu har något intressant enligt dina regler. Tryck för full analys. Det är förslag att undersöka, inte köpråd.</p><ul class="cand" id="mCand"></ul></div>
+    <div class="card"><h3>Dagens rörelser</h3><div class="movers"><div><div class="small mut">Mest upp</div><ul class="mv" id="mUp"></ul></div><div><div class="small mut">Mest ned</div><ul class="mv" id="mDn"></ul></div></div></div>
+    <div class="card"><h3>Nyheter</h3><ul class="news" id="mNews"><li class="mut">Hämtar nyheter …</li></ul><p class="small mut" style="margin:8px 0 0">Från Google Nyheter. Öppnas i webbläsaren.</p></div>
+  </section>
+
   <!-- ANALYS -->
-  <section class="view" id="v-analys">
+  <section class="view" id="v-analys" hidden>
     <div class="search">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5" stroke-linecap="round"/></svg>
       <input id="q" type="search" placeholder="Sök aktie, t.ex. Volvo eller Investor" autocomplete="off" aria-label="Sök aktie">
@@ -131,6 +161,7 @@ dialog::backdrop{background:rgba(5,10,30,.5)}
 
   <!-- JOURNAL -->
   <section class="view" id="v-journal" hidden>
+    <div class="card" id="pfCard"><h3>Portföljrisk</h3><div id="pf"></div></div>
     <div class="card"><h3>Så går det</h3><div class="stats" id="jstats"></div>
       <p class="small mut" style="margin:10px 0 0">Efter 30 stängda affärer vet du om metoden fungerar. Positivt snitt-R betyder att den tjänar pengar.</p></div>
     <div class="card"><h3>Affärer</h3><ul class="list" id="jlist"></ul></div>
@@ -188,7 +219,8 @@ dialog::backdrop{background:rgba(5,10,30,.5)}
 </main>
 
 <nav class="tabs" aria-label="Huvudmeny">
-  <button data-v="analys" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5" stroke-linecap="round"/></svg>Analys</button>
+  <button data-v="idag" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 17l5-6 4 3 8-9" stroke-linecap="round" stroke-linejoin="round"/><path d="M3 21h18" stroke-linecap="round"/></svg>Idag</button>
+  <button data-v="analys"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5" stroke-linecap="round"/></svg>Analys</button>
   <button data-v="bevakning"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z" stroke-linejoin="round"/></svg>Bevakning</button>
   <button data-v="journal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4" stroke-linecap="round"/></svg>Journal</button>
   <button data-v="installningar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" stroke-linecap="round"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>Inställningar</button>
