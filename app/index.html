@@ -191,11 +191,13 @@ dialog::backdrop{background:rgba(5,10,30,.5)}
       <p id="sMsg" class="small" style="margin:10px 0 0"></p>
     </div>
     <div class="card"><h3>Notiser</h3>
-      <p class="small mut" style="margin:0 0 10px">Workern kollar dina öppna affärer var 15:e minut medan börsen är öppen och skannar bevakningslistan efter stängning. Notiserna kommer i appen ntfy. Se README för hur du sätter upp det.</p>
+      <p class="small mut" style="margin:0 0 10px">Workern kollar dina öppna affärer var 15:e minut medan börsen är öppen och skannar bevakningslistan efter stängning. Notiserna kommer som vanliga pushnotiser från Aktiekollen.</p>
       <form class="form" id="nform">
         <label class="full">Synk-nyckel (samma som SYNC_KEY i Workern)<input name="syncKey" type="password" autocomplete="off" placeholder="Lång hemlig nyckel"></label>
         <button class="pri full" type="submit">Spara och synka</button>
       </form>
+      <button class="full" id="pushBtn" style="width:100%;margin-top:10px">Slå på pushnotiser</button>
+      <p id="pushMsg" class="small mut" style="margin:6px 0 0"></p>
       <div class="actions" style="margin-top:10px"><button id="testNotis">Skicka testnotis</button><button id="runNow">Kolla affärerna nu</button></div>
       <p id="nMsg" class="small" style="margin:10px 0 0"></p>
       <ul class="small mut" style="padding-left:18px;margin:10px 0 0">

@@ -7,7 +7,7 @@ Du söker på en aktie och får ett trafikljus enligt swing-reglerna från Aktie
 - hur många aktier du kan köpa
 - ungefärlig hålltid och en säljplan
 
-Appen har en bevakningslista och en handelsjournal. **Notiser till mobilen** (via ntfy) varnar när något händer i dina affärer.
+Appen har en bevakningslista och en handelsjournal. **Pushnotiser till mobilen** varnar när något händer i dina affärer.
 
 Dessutom finns:
 - **Idag:** världsbörserna, valutor och råvaror med en kort sammanfattning, listan *Kolla in dessa* från screenern, dagens största rörelser och nyheter.
@@ -29,20 +29,20 @@ aktiekoll/
 
 Allt körs i **en enda Cloudflare Worker** som heter `aktiekollen-data`. Den visar appen (mappen `app/`) och sköter kursdata, synk, schemalagda kontroller och notiser (`worker/worker.js`). Inställningarna finns i `wrangler.jsonc` i roten.
 
-1. **ntfy:** installera ntfy från Google Play och prenumerera på ett hemligt ämne, till exempel `aktiekoll-` följt av 12 slumpade tecken. Stäng av batterioptimering för ntfy.
 2. **KV:** skapa ett namespace under Storage & Databases → KV. Dess ID ska stå i `wrangler.jsonc`.
 3. **Worker:** gå till Create application → From Git repository och välj Aktiekoll.
    - Namn: `aktiekollen-data`
    - Path: `/`
    - Deploy command: `npx wrangler deploy`
    - Slå på workers.dev-adressen under fliken Domains.
-4. **Hemligheter:** lägg till två värden av typen Secret under Settings → Variables and secrets.
-   - `SYNC_KEY`: en lång slumpad nyckel
-   - `NTFY_TOPIC`: ämnet från steg 1
-   - `NTFY_TOKEN`: åtkomsttoken från ett gratis konto på ntfy.sh (Account → Access tokens → Create). Den behövs eftersom ntfy begränsar anrop per IP-adress, och Cloudflares adresser delas av många. Utan token blir det ofta fel 429.
-   - Vill du hellre ha notiserna i Telegram anger du i stället `TELEGRAM_BOT_TOKEN` (från @BotFather) och `TELEGRAM_CHAT_ID`.
+4. **Hemlighet:** lägg till `SYNC_KEY` (en lång slumpad nyckel) av typen Secret under Settings → Runtime variables and secrets.
 5. **Testa:** öppna `https://aktiekollen-data.<namn>.workers.dev/search?q=volvo`. Du ska se en lista med Volvo-aktier.
-6. **Appen:** öppna `https://aktiekollen-data.<namn>.workers.dev`. Under Inställningar → Notiser fyller du i SYNC_KEY och trycker på Spara och synka, sedan på Skicka testnotis. Välj till sist Lägg till på startskärmen i Chrome.
+6. **Appen:** öppna `https://aktiekollen-data.<namn>.workers.dev` i Chrome på mobilen och välj Lägg till på startskärmen. Öppna appen från startskärmen och gå till Inställningar → Notiser.
+   - Fyll i SYNC_KEY och tryck på Spara och synka.
+   - Tryck på Slå på pushnotiser och tillåt notiser.
+   - Tryck på Skicka testnotis.
+
+**Pushnotiserna** är vanliga webbpushnotiser till appen och kräver inget extra konto. Workern skapar själv sina nycklar (VAPID) och sparar dem i KV. Vill du hellre använda Telegram eller ntfy kan du lägga in `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID` eller `NTFY_TOPIC` + `NTFY_TOKEN`. De används då som reserv om pushnotisen inte kommer fram.
 
 Workerns adress fylls i automatiskt i appen eftersom allt ligger på samma adress.
 

@@ -10,6 +10,8 @@
      GET  /sync      (header X-Key)          -> {trades, watch, scan, savedAt}
      PUT  /sync      (header X-Key)          <- {trades, watch, appUrl}
      POST /test      (header X-Key)          -> skickar en testnotis
+     GET  /vapid                             -> publik nyckel för pushnotiser
+     POST /push/subscribe   (header X-Key)   <- prenumeration från webbläsaren
      POST /run?mode=intraday|evening|screen|morning (X-Key) -> kör en kontroll direkt
      GET  /market                            -> världsbörserna + screenerns fynd
      GET  /news?q=Volvo                      -> nyheter (Google Nyheter), utan q: marknaden
@@ -23,6 +25,7 @@
 */
 import '../app/analys.js';
 import { UNIVERSE, MARKETS, NEWS_QUERIES } from './universe.js';
+import { vapidKeys, sendPush } from './webpush.js';
 const A = globalThis.Analys;
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
@@ -47,8 +50,12 @@ export default {
     });
 
     try {
+      if (url.pathname === '/vapid') {
+        if (!env.DB) return json({ error: 'KV-bindningen DB saknas' }, 500);
+        return json({ key: (await vapidKeys(env.DB)).pub });
+      }
       /* ----- Privata endpoints, kräver nyckel ----- */
-      if (['/sync', '/test', '/run'].includes(url.pathname)) {
+      if (['/sync', '/test', '/run', '/push/subscribe', '/push/unsubscribe'].includes(url.pathname)) {
         if (!env.SYNC_KEY || request.headers.get('X-Key') !== env.SYNC_KEY) return json({ error: 'Fel eller saknad nyckel' }, 401);
         if (!env.DB) return json({ error: 'KV-bindningen DB saknas i Workern' }, 500);
         if (url.pathname === '/sync' && request.method === 'GET') {
@@ -66,6 +73,20 @@ export default {
           };
           await env.DB.put('state', JSON.stringify(state));
           return json({ ok: true, savedAt: state.savedAt });
+        }
+        if (url.pathname === '/push/subscribe' && request.method === 'POST') {
+          const sub = await request.json();
+          if (!sub || !sub.endpoint || !sub.keys || !sub.keys.p256dh || !sub.keys.auth) return json({ error: 'Ogiltig prenumeration' }, 400);
+          const subs = ((await env.DB.get('subs', 'json')) || []).filter(x => x.endpoint !== sub.endpoint);
+          subs.push({ endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth }, added: new Date().toISOString() });
+          await env.DB.put('subs', JSON.stringify(subs.slice(-10)));
+          return json({ ok: true, devices: subs.length });
+        }
+        if (url.pathname === '/push/unsubscribe' && request.method === 'POST') {
+          const { endpoint } = await request.json();
+          const subs = ((await env.DB.get('subs', 'json')) || []).filter(x => x.endpoint !== endpoint);
+          await env.DB.put('subs', JSON.stringify(subs));
+          return json({ ok: true, devices: subs.length });
         }
         if (url.pathname === '/test' && request.method === 'POST') {
           const state = await env.DB.get('state', 'json');
@@ -118,7 +139,7 @@ export default {
 
   /* Schemalagda körningar (se triggers i wrangler.toml) */
   async scheduled(event, env, ctx) {
-    if (!env.DB || !(env.NTFY_TOPIC || env.TELEGRAM_BOT_TOKEN)) return;
+    if (!env.DB) return;
     if (event.cron === env.EVENING_CRON || event.cron.startsWith('40 ')) ctx.waitUntil(evening(env, false));
     else ctx.waitUntil(intraday(env, false));
   }
@@ -145,8 +166,26 @@ async function chart(symbol, range = '3y') {
   };
 }
 
-/* ---------- Notiser: ntfy (med token) eller Telegram ---------- */
-async function notify(env, { title, msg, prio = 3, tags = [], click }) {
+/* ---------- Notiser: pushnotiser i appen, annars Telegram eller ntfy ---------- */
+async function notify(env, opts) {
+  const subs = env.DB ? ((await env.DB.get('subs', 'json')) || []) : [];
+  if (subs.length) {
+    const keys = await vapidKeys(env.DB);
+    let ok = 0; const keep = [];
+    for (const sub of subs) {
+      try {
+        const st = await sendPush(sub, { title: opts.title, body: opts.msg, url: opts.click || '/', prio: opts.prio || 3, tag: (opts.tags || [])[0] || 'aktiekollen' }, keys, env.VAPID_SUBJECT || 'mailto:aktiekollen@example.com', (opts.prio || 3) >= 4);
+        if (st >= 200 && st < 300) { ok++; keep.push(sub); } else if (st !== 404 && st !== 410) keep.push(sub);
+      } catch (e) { keep.push(sub); }
+    }
+    if (keep.length !== subs.length) await env.DB.put('subs', JSON.stringify(keep));
+    if (ok) return;
+    if (!env.TELEGRAM_BOT_TOKEN && !env.NTFY_TOPIC) throw new Error('Pushnotisen kom inte fram. Slå på pushnotiser igen i appen.');
+  }
+  if (!subs.length && !env.TELEGRAM_BOT_TOKEN && !env.NTFY_TOPIC) throw new Error('Inga pushnotiser påslagna. Tryck på Slå på pushnotiser i appen.');
+  return notifyExternal(env, opts);
+}
+async function notifyExternal(env, { title, msg, prio = 3, tags = [], click }) {
   // Telegram om det är inställt (mycket pålitligt från Cloudflare)
   if (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID) {
     const icon = prio >= 5 ? '🚨 ' : prio >= 4 ? '🔔 ' : '';

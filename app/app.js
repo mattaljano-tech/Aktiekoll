@@ -374,7 +374,7 @@
   });
 
   /* ---------- Inställningar ---------- */
-  function fillSettings() { const f = $('sform'); f.cash.value = settings.cash; f.riskPct.value = settings.riskPct; f.worker.value = settings.worker; $('sMsg').textContent = ''; $('nform').syncKey.value = settings.syncKey || ''; }
+  function fillSettings() { pushStatus(); const f = $('sform'); f.cash.value = settings.cash; f.riskPct.value = settings.riskPct; f.worker.value = settings.worker; $('sMsg').textContent = ''; $('nform').syncKey.value = settings.syncKey || ''; }
 
   /* ---------- Synk med Workern (för notiser) ---------- */
   const canSync = () => settings.worker && settings.syncKey;
@@ -408,10 +408,40 @@
     try { await priv('PUT', '/sync', { trades: store.get('journal', []), watch: store.get('watch', []), settings: { cash: settings.cash, riskPct: settings.riskPct }, appUrl: location.origin + location.pathname }); $('nMsg').innerHTML = '<span style="color:var(--up)">Sparat och synkat. Workern ser nu dina affärer och din bevakning.</span>'; }
     catch (err) { $('nMsg').innerHTML = `<span style="color:var(--dn)">Synken misslyckades: ${esc(err.message)}</span>`; }
   });
+  /* ---------- Pushnotiser ---------- */
+  const pushOk = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const keyBytes = k => { k = k.replace(/-/g, '+').replace(/_/g, '/'); while (k.length % 4) k += '='; return Uint8Array.from(atob(k), c => c.charCodeAt(0)); };
+  async function pushStatus() {
+    if (!pushOk()) { $('pushMsg').textContent = 'Den här webbläsaren stöder inte pushnotiser. Öppna appen i Chrome och lägg till den på startskärmen.'; $('pushBtn').disabled = true; return; }
+    try {
+      const reg = await navigator.serviceWorker.getRegistration();
+      const sub = reg && await reg.pushManager.getSubscription();
+      if (sub && Notification.permission === 'granted') { $('pushMsg').innerHTML = '<span class="up">Pushnotiser är påslagna i den här enheten.</span>'; $('pushBtn').textContent = 'Koppla om pushnotiser'; }
+      else if (Notification.permission === 'denied') $('pushMsg').innerHTML = '<span class="dn">Notiser är blockerade. Tillåt dem i Chromes webbplatsinställningar för den här sidan.</span>';
+      else $('pushMsg').textContent = 'Inte påslaget i den här enheten.';
+    } catch (e) { }
+  }
+  $('pushBtn').addEventListener('click', async () => {
+    if (!canSync()) { $('pushMsg').textContent = 'Spara synk-nyckeln först.'; return; }
+    if (!pushOk()) return pushStatus();
+    $('pushMsg').textContent = 'Slår på …';
+    try {
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') { $('pushMsg').innerHTML = '<span class="dn">Du behöver tillåta notiser för att det ska fungera.</span>'; return; }
+      const reg = await navigator.serviceWorker.ready;
+      const { key } = await api('/vapid');
+      let sub = await reg.pushManager.getSubscription();
+      if (sub) await sub.unsubscribe();
+      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) });
+      await priv('POST', '/push/subscribe', sub.toJSON());
+      $('pushMsg').innerHTML = '<span class="up">Klart! Tryck på Skicka testnotis för att prova.</span>'; $('pushBtn').textContent = 'Koppla om pushnotiser';
+    } catch (e) { $('pushMsg').innerHTML = `<span class="dn">Det gick inte: ${esc(e.message)}</span>`; }
+  });
+
   $('testNotis').addEventListener('click', async () => {
     if (!canSync()) { $('nMsg').textContent = 'Spara Worker-adress och synk-nyckel först.'; return; }
     $('nMsg').textContent = 'Skickar …';
-    try { await priv('POST', '/test'); $('nMsg').innerHTML = '<span style="color:var(--up)">Skickad. Kolla ntfy i telefonen.</span>'; } catch (err) { $('nMsg').innerHTML = `<span style="color:var(--dn)">${esc(err.message)}</span>`; }
+    try { await priv('POST', '/test'); $('nMsg').innerHTML = '<span style="color:var(--up)">Skickad. Den ska dyka upp som en notis inom några sekunder.</span>'; } catch (err) { $('nMsg').innerHTML = `<span style="color:var(--dn)">${esc(err.message)}</span>`; }
   });
   $('runNow').addEventListener('click', async () => {
     if (!canSync()) { $('nMsg').textContent = 'Spara Worker-adress och synk-nyckel först.'; return; }
