@@ -305,8 +305,11 @@
     else api('/news').then(l => $('mNews').innerHTML = newsHtml(l, 'Inga nyheter hittades.')).catch(() => $('mNews').innerHTML = '<li class="mut">Kunde inte hämta nyheter.</li>');
   }
   function renderIdagFrom(m) {
-    $('mSum').textContent = m.summary || '';
-    $('mIx').innerHTML = m.indices.filter(x => !x.error).map(x => `<div class="ix"><span>${esc(x.name)}</span><b class="num">${nf(x.price, x.price < 50 ? 2 : 0)}</b><span class="num ${x.chg1d >= 0 ? 'up' : 'dn'}">${x.chg1d >= 0 ? '+' : ''}${nf(x.chg1d * 100, 2)} %</span>${spark(x.spark, (x.spark || [])[x.spark.length - 1] >= (x.spark || [])[0])}</div>`).join('');
+    const sents = (m.summary || '').split(/(?<=\.)\s+/).filter(Boolean);
+    $('mSum').textContent = sents.length ? sents[sents.length - 1] : '';
+    $('mSumFull').textContent = sents.slice(0, -1).join(' ');
+    $('mMore').hidden = sents.length < 2;
+    $('mIx').innerHTML = m.indices.filter(x => !x.error).map(x => `<div class="ix" title="${esc(x.name)}: ${nf(x.price, x.price < 50 ? 2 : 0)}"><span>${esc(x.name.replace(/ \(.*\)$/, ''))}</span><b class="num ${x.chg1d >= 0 ? 'up' : 'dn'}">${x.chg1d >= 0 ? '+' : ''}${nf(x.chg1d * 100, 1)} %</b>${spark(x.spark, (x.spark || [])[x.spark.length - 1] >= (x.spark || [])[0])}</div>`).join('');
     $('mUpd').textContent = isDemo() ? '' : `Kurser fördröjda cirka 15 min. Screenern har skannat ${m.screenedCount} aktier${m.screenUpdatedAt ? ', senast ' + ago(Date.parse(m.screenUpdatedAt)) : ''}.`;
     lastMarket = m;
     const f = cFilter;
