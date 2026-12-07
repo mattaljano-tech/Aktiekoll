@@ -106,6 +106,8 @@ dialog::backdrop{background:rgba(5,10,30,.5)}
 .cand li button{all:unset;box-sizing:border-box;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;width:100%;padding:12px 0;border-bottom:1px solid var(--line);cursor:pointer}
 .cand li:last-child button{border-bottom:0}.cand li button:focus-visible{outline:3px solid var(--cobt)}
 .chips{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px}
+.badge{font-size:12px;font-weight:700;border-radius:999px;padding:3px 9px;color:#fff}.badge.gron{background:var(--up)}.badge.gul{background:var(--amb)}.badge.rod{background:var(--dn)}
+:root .badge{color:light-dark(#fff,#0a0d18)}
 .chip{font-size:12px;background:var(--zone);color:var(--cobt);border-radius:999px;padding:3px 9px}
 .score{font-weight:700;font-size:18px;color:var(--cobt);text-align:right}
 .movers{display:grid;grid-template-columns:1fr 1fr;gap:14px}
@@ -136,7 +138,7 @@ dialog::backdrop{background:rgba(5,10,30,.5)}
   <!-- IDAG -->
   <section class="view" id="v-idag">
     <div class="card" style="margin-top:-30px"><h3>Börsen just nu</h3><p class="sum" id="mSum"><span class="mut">Hämtar marknaden …</span></p><div class="ixg" id="mIx"></div><p class="small mut" id="mUpd" style="margin:10px 0 0"></p></div>
-    <div class="card"><h3>Kolla in dessa</h3><p class="small mut" style="margin:0 0 4px">Aktier på Stockholmsbörsen som just nu har något intressant enligt dina regler. Tryck för full analys. Det är förslag att undersöka, inte köpråd.</p><div class="btv" id="cFilter" style="flex-wrap:wrap"><button aria-pressed="true" data-f="alla">Alla förslag</button><button aria-pressed="false" data-f="kop">Bara köpläge</button><button aria-pressed="false" data-f="kassa">Ryms i kassan</button></div><ul class="cand" id="mCand"></ul></div>
+    <div class="card"><h3>Kolla in dessa</h3><p class="small mut" style="margin:0 0 4px">Aktier på Stockholmsbörsen som just nu har något intressant enligt dina regler. <b>Köpläge</b> = alla nio villkor uppfyllda. <b>Bevaka</b> = på väg, men något saknas. Tryck för full analys. Det är förslag att undersöka, inte köpråd.</p><div class="btv" id="cFilter" style="flex-wrap:wrap"><button aria-pressed="true" data-f="alla">Alla förslag</button><button aria-pressed="false" data-f="kop">Bara köpläge</button><button aria-pressed="false" data-f="kassa">Ryms i kassan</button></div><ul class="cand" id="mCand"></ul></div>
     <div class="card"><h3>Dagens rörelser</h3><div class="movers"><div><div class="small mut">Mest upp</div><ul class="mv" id="mUp"></ul></div><div><div class="small mut">Mest ned</div><ul class="mv" id="mDn"></ul></div></div></div>
     <div class="card"><h3>Nyheter</h3><ul class="news" id="mNews"><li class="mut">Hämtar nyheter …</li></ul><p class="small mut" style="margin:8px 0 0">Från Google Nyheter. Öppnas i webbläsaren.</p></div>
   </section>

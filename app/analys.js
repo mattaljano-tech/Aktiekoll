@@ -234,7 +234,9 @@
     if (!ck('trend')) score -= 3;
     if (!ck('liq')) score -= 3;
     if (a.risk.score >= 8) score -= 2;
-    return { score, reasons, light: a.verdict.light, price: a.price, chg1d: a.chg1d, volRatio, risk: a.risk.score, stop: a.stop, target: a.target, rs3m: a.rs3m };
+    const LBL = { trend: 'upptrend (över stigande MA200)', liq: 'likviditet', pull: 'läge nära MA50', rsi: 'RSI 35–65', turn: 'vändning uppåt', rr: 'minst 2R till motstånd', risk: 'riskbetyg högst 7', market: 'börsen i upptrend', rs: 'starkare än börsen' };
+    const missing = a.checks.filter(x => !x.ok).map(x => LBL[x.id] || x.text);
+    return { score, reasons, missing, light: a.verdict.light, price: a.price, chg1d: a.chg1d, volRatio, risk: a.risk.score, stop: a.stop, target: a.target, rs3m: a.rs3m };
   }
 
   /* ---------- Backtest: hur hade reglerna gått på den här aktien? ----------
