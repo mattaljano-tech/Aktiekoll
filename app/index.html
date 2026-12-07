@@ -116,6 +116,10 @@ dialog::backdrop{background:rgba(5,10,30,.5)}
 .news small{display:block;color:var(--mut);font-size:12px;margin-top:2px}
 .bt{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .btv{display:flex;gap:6px;margin-bottom:12px}.btv button[aria-pressed=true]{background:var(--cob);color:#fff;border-color:var(--cob)}
+.live{margin-top:8px;padding:10px 12px;border-radius:12px;background:var(--zone);font-size:14px}
+.live .lb{height:8px;border-radius:4px;background:linear-gradient(90deg,var(--dn) 0 var(--s),var(--line) var(--s) var(--e),var(--up) var(--e));position:relative;margin:8px 0 4px}
+.live .lb i{position:absolute;top:-4px;width:4px;height:16px;border-radius:2px;background:var(--ink);transform:translateX(-2px)}
+.live .row{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .riskbar{height:14px;border-radius:7px;background:var(--line);overflow:hidden;position:relative;margin:8px 0 4px}
 .riskbar i{position:absolute;top:0;bottom:0;left:0}.riskbar u{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--ink)}
 @media (max-width:380px){.movers{grid-template-columns:minmax(0,1fr)}.plan,.kv,.form,.stats{grid-template-columns:minmax(0,1fr)}}
@@ -132,7 +136,7 @@ dialog::backdrop{background:rgba(5,10,30,.5)}
   <!-- IDAG -->
   <section class="view" id="v-idag">
     <div class="card" style="margin-top:-30px"><h3>Börsen just nu</h3><p class="sum" id="mSum"><span class="mut">Hämtar marknaden …</span></p><div class="ixg" id="mIx"></div><p class="small mut" id="mUpd" style="margin:10px 0 0"></p></div>
-    <div class="card"><h3>Kolla in dessa</h3><p class="small mut" style="margin:0 0 4px">Aktier på Stockholmsbörsen som just nu har något intressant enligt dina regler. Tryck för full analys. Det är förslag att undersöka, inte köpråd.</p><ul class="cand" id="mCand"></ul></div>
+    <div class="card"><h3>Kolla in dessa</h3><p class="small mut" style="margin:0 0 4px">Aktier på Stockholmsbörsen som just nu har något intressant enligt dina regler. Tryck för full analys. Det är förslag att undersöka, inte köpråd.</p><div class="btv" id="cFilter" style="flex-wrap:wrap"><button aria-pressed="true" data-f="alla">Alla förslag</button><button aria-pressed="false" data-f="kop">Bara köpläge</button><button aria-pressed="false" data-f="kassa">Ryms i kassan</button></div><ul class="cand" id="mCand"></ul></div>
     <div class="card"><h3>Dagens rörelser</h3><div class="movers"><div><div class="small mut">Mest upp</div><ul class="mv" id="mUp"></ul></div><div><div class="small mut">Mest ned</div><ul class="mv" id="mDn"></ul></div></div></div>
     <div class="card"><h3>Nyheter</h3><ul class="news" id="mNews"><li class="mut">Hämtar nyheter …</li></ul><p class="small mut" style="margin:8px 0 0">Från Google Nyheter. Öppnas i webbläsaren.</p></div>
   </section>
@@ -232,6 +236,18 @@ dialog::backdrop{background:rgba(5,10,30,.5)}
   <h3 style="margin-bottom:10px">Stäng affär</h3>
   <p class="small mut" id="closeInfo"></p>
   <label class="small mut">Säljpris<input name="exit" type="number" step="0.01" inputmode="decimal" required></label>
+  <div class="actions" style="margin-top:14px"><button value="cancel" formnovalidate>Avbryt</button><button class="pri" value="ok">Spara</button></div>
+</form></dialog>
+
+<dialog id="buyDlg"><form method="dialog" id="buyForm">
+  <h3 style="margin-bottom:6px">Spara köpet</h3>
+  <p class="small mut" id="buyInfo" style="margin:0 0 10px"></p>
+  <div class="form">
+    <label>Köpkurs<input name="entry" type="number" step="0.01" inputmode="decimal" required></label>
+    <label>Antal aktier<input name="shares" type="number" inputmode="numeric" min="1" required></label>
+    <label class="full">Stop loss (lägg samma hos Avanza)<input name="stop" type="number" step="0.01" inputmode="decimal" required></label>
+  </div>
+  <p class="small mut">Fyll i det du faktiskt fick hos Avanza. Mål och hålltid räknas om från din kurs.</p>
   <div class="actions" style="margin-top:14px"><button value="cancel" formnovalidate>Avbryt</button><button class="pri" value="ok">Spara</button></div>
 </form></dialog>
 

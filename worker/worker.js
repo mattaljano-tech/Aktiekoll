@@ -321,7 +321,8 @@ async function market(env) {
   const movers = [...items].sort((a, b) => b.chg1d - a.chg1d);
   return {
     indices, summary: summarize(indices),
-    candidates: topCandidates(scr, 8), up: movers.slice(0, 5), down: movers.slice(-5).reverse(),
+    candidates: topCandidates(scr, 12), up: movers.slice(0, 5), down: movers.slice(-5).reverse(),
+    buys: items.filter(x => x.light === 'gron').sort((a, b) => b.score - a.score),
     screenedCount: items.length, screenUpdatedAt: scr && scr.updatedAt
   };
 }

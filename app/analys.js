@@ -171,11 +171,15 @@
     let shares = Math.floor(riskKr / (R * fx));
     const capShares = Math.floor(cash * 0.15 / (price * fx));
     const capped = shares > capShares; if (capped) shares = capShares;
+    // Testläge för liten kassa (under 5 000 kr): procentreglerna ger 0 aktier,
+    // så köp så många som ryms i kassan och lär dig processen.
+    const test = cash < 5000;
+    if (test) shares = Math.max(shares, Math.floor(cash / (price * fx)));
 
     return {
       price, chg1d, chg1y, marketUp, rs3m, ma50, ma200, rsi: rsiNow, atr: atrNow, vol, mdd, beta: b, turnover, hi52, lo52,
       support: support ? support.p : null, resistance, stop, stopWhy, R, target, target2, rrToRes, hold, risk, checks, verdict,
-      position: { shares, value: shares * price * fx, maxLoss: shares * R * fx, riskKr, capped },
+      position: { shares, value: shares * price * fx, maxLoss: shares * R * fx, riskKr, capped, test },
       series: { t: d.t.slice(-252), c: c.slice(-252), m50: m50.slice(-252), m200: m200.slice(-252) },
       pivotOffset: off
     };

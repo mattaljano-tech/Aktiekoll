@@ -136,7 +136,7 @@
           <div class="pl stop"><span>Stop loss</span><b class="num">${p(a.stop)}</b><small>${a.stopWhy}, ${pct(a.stop / a.price - 1)}</small></div>
           <div class="pl tgt"><span>Mål 1 (2R) – sälj hälften</span><b class="num">${p(a.target)}</b><small>${pct(a.target / a.price - 1)}</small></div>
           <div class="pl tgt"><span>Mål 2 (3R) – resten</span><b class="num">${p(a.target2)}</b><small>${pct(a.target2 / a.price - 1)}</small></div>
-          <div class="pl"><span>Antal aktier</span><b class="num">${a.position.shares.toLocaleString('sv-SE')} st</b><small>${kr(a.position.value)}${a.position.capped ? ', begränsat till 15 % av kassan' : ''}</small></div>
+          <div class="pl"><span>Antal aktier${a.position.test ? ' (testläge)' : ''}</span><b class="num">${a.position.shares.toLocaleString('sv-SE')} st</b><small>${kr(a.position.value)}${a.position.test ? `, max förlust ${kr(a.position.maxLoss)}. Kassan under 5 000 kr: köp det som ryms och lär dig processen` : a.position.capped ? ', begränsat till 15 % av kassan' : ''}</small></div>
           <div class="pl"><span>Hålltid</span><b>${holdTxt}</b><small>Sälj om målet inte nåtts efter ${a.hold.timeStop} handelsdagar</small></div>
         </div>
         <ol class="steps small">
@@ -203,9 +203,10 @@
       store.set('watch', w); sync(); render();
     });
     $('journalBtn').addEventListener('click', () => {
-      const j = store.get('journal', []);
-      j.unshift({ id: Date.now(), name, symbol, sector: current.sector, currency: current.currency, entry: +a.price.toFixed(2), stop0: +a.stop.toFixed(2), stop: +a.stop.toFixed(2), target: +a.target.toFixed(2), target2: +a.target2.toFixed(2), atr: +a.atr.toFixed(3), timeStop: a.hold.timeStop, shares: a.position.shares, fx: current.fx, date: today(), why: `Aktiekollen: ${a.verdict.title}, risk ${a.risk.score}/10` });
-      store.set('journal', j); sync(); show('journal');
+      const f = $('buyForm'); f.reset();
+      f.entry.value = a.price.toFixed(2); f.shares.value = Math.max(1, a.position.shares); f.stop.value = a.stop.toFixed(2);
+      $('buyInfo').textContent = `${name}: förslag ${a.position.shares} st för ${nf(a.price)}, stop loss ${nf(a.stop)}.`;
+      $('buyDlg').showModal();
     });
   }
 
@@ -289,25 +290,32 @@
     const names = [['^OMX', 'OMXS30'], ['^GSPC', 'S&P 500 (USA)'], ['^IXIC', 'Nasdaq (USA)'], ['^GDAXI', 'DAX (Tyskland)'], ['^N225', 'Nikkei (Japan)'], ['USDSEK=X', 'Dollar i kronor']];
     const indices = names.map(([symbol, name], i) => { const d = Analys.demoSeries(40 + i, 0.0004), c = d.c, n = c.length; return { symbol, name, price: c[n - 1], chg1d: c[n - 1] / c[n - 2] - 1, spark: c.slice(-30) }; });
     const cands = DEMO.map(x => ({ sym: x.symbol, name: x.name, ...Analys.screen(Analys.demoSeries(x.seed, x.drift), Analys.demoSeries(99, 0.0004), { dayFraction: 0.6 }) })).sort((a, b) => b.score - a.score).filter(c => c.score >= 2);
-    return { indices, summary: 'Demoläge: påhittade siffror. Koppla Workern under Inställningar för riktig marknadsdata och nyheter.', candidates: cands, up: [...cands].sort((a, b) => b.chg1d - a.chg1d).slice(0, 3), down: [...cands].sort((a, b) => a.chg1d - b.chg1d).slice(0, 3), screenedCount: cands.length };
+    return { buys: cands.filter(c => c.light === 'gron'), indices, summary: 'Demoläge: påhittade siffror. Koppla Workern under Inställningar för riktig marknadsdata och nyheter.', candidates: cands, up: [...cands].sort((a, b) => b.chg1d - a.chg1d).slice(0, 3), down: [...cands].sort((a, b) => a.chg1d - b.chg1d).slice(0, 3), screenedCount: cands.length };
   }
-  let idagAt = 0;
+  let idagAt = 0, cFilter = 'alla', lastMarket = null;
+  $('cFilter').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; cFilter = b.dataset.f; $('cFilter').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); if (lastMarket) { idagAt = Date.now(); renderIdagFrom(lastMarket); } });
   async function renderIdag(force) {
     if (!force && Date.now() - idagAt < 5 * 60e3 && $('mIx').innerHTML) return;
     idagAt = Date.now();
     let m;
     try { m = isDemo() ? demoMarket() : await api('/market'); }
     catch (e) { $('mSum').innerHTML = `<span class="dn">Kunde inte hämta marknaden: ${esc(e.message)}</span>`; return; }
+    renderIdagFrom(m);
+    if (isDemo()) $('mNews').innerHTML = '<li class="mut">Nyheter visas när Workern är kopplad.</li>';
+    else api('/news').then(l => $('mNews').innerHTML = newsHtml(l, 'Inga nyheter hittades.')).catch(() => $('mNews').innerHTML = '<li class="mut">Kunde inte hämta nyheter.</li>');
+  }
+  function renderIdagFrom(m) {
     $('mSum').textContent = m.summary || '';
     $('mIx').innerHTML = m.indices.filter(x => !x.error).map(x => `<div class="ix"><span>${esc(x.name)}</span><b class="num">${nf(x.price, x.price < 50 ? 2 : 0)}</b><span class="num ${x.chg1d >= 0 ? 'up' : 'dn'}">${x.chg1d >= 0 ? '+' : ''}${nf(x.chg1d * 100, 2)} %</span>${spark(x.spark, (x.spark || [])[x.spark.length - 1] >= (x.spark || [])[0])}</div>`).join('');
     $('mUpd').textContent = isDemo() ? '' : `Kurser fördröjda cirka 15 min. Screenern har skannat ${m.screenedCount} aktier${m.screenUpdatedAt ? ', senast ' + ago(Date.parse(m.screenUpdatedAt)) : ''}.`;
-    const cands = (m.candidates || []);
+    lastMarket = m;
+    const f = cFilter;
+    let cands = f === 'kop' ? (m.buys || m.candidates.filter(c => c.light === 'gron')) : (m.candidates || []);
+    if (f === 'kassa') cands = [...(m.buys || []), ...(m.candidates || [])].filter((c, i, arr) => arr.findIndex(x => x.sym === c.sym) === i && c.price <= settings.cash);
     $('mCand').innerHTML = cands.length ? cands.map(c => `<li><button data-s="${esc(c.sym)}" data-n="${esc(c.name)}"><span><b>${esc(c.name)}</b><br><span class="small mut num">${nf(c.price)} · <span class="${c.chg1d >= 0 ? 'up' : 'dn'}">${c.chg1d >= 0 ? '+' : ''}${nf(c.chg1d * 100, 1)} %</span> · risk ${esc(c.risk)}/10</span></span><span class="score">${esc(c.score)}<span class="small mut"> p</span></span><span class="chips">${c.reasons.map(r => `<span class="chip">${esc(r)}</span>`).join('')}</span></button></li>`).join('')
-      : `<li class="mut small">${isDemo() ? '' : 'Inget sticker ut just nu, eller så har screenern inte hunnit skanna än. Den går igenom 20 aktier var 15:e minut under börsdagen.'}</li>`;
+      : `<li class="mut small">${f === 'kop' ? 'Inga aktier har grönt köpläge just nu. Det är normalt: reglerna är strikta, och då är det rätt att vänta.' : f === 'kassa' ? `Inga förslag med en aktiekurs under ${kr(settings.cash)}.` : isDemo() ? '' : 'Inget sticker ut just nu, eller så har screenern inte hunnit skanna än. Den går igenom 20 aktier var 15:e minut under börsdagen.'}</li>`;
     const mv = arr => (arr || []).map(x => `<li><button data-s="${esc(x.sym)}" data-n="${esc(x.name)}">${esc(x.name)}</button><span class="num ${x.chg1d >= 0 ? 'up' : 'dn'}">${x.chg1d >= 0 ? '+' : ''}${nf(x.chg1d * 100, 1)} %</span></li>`).join('') || '<li class="mut">–</li>';
     $('mUp').innerHTML = mv(m.up); $('mDn').innerHTML = mv(m.down);
-    if (isDemo()) $('mNews').innerHTML = '<li class="mut">Nyheter visas när Workern är kopplad.</li>';
-    else api('/news').then(l => $('mNews').innerHTML = newsHtml(l, 'Inga nyheter hittades.')).catch(() => $('mNews').innerHTML = '<li class="mut">Kunde inte hämta nyheter.</li>');
   }
   ['mCand', 'mUp', 'mDn'].forEach(id => $(id).addEventListener('click', e => { const b = e.target.closest('button[data-s]'); if (b) { $('q').value = b.dataset.n; analyse(b.dataset.s, b.dataset.n); } }));
 
@@ -338,9 +346,37 @@
     $('jstats').innerHTML = `<div><b class="num">${st.count}</b><span>Stängda affärer (${st.open} öppna)</span></div><div><b class="num">${st.winRate == null ? '–' : nf(st.winRate * 100, 0) + ' %'}</b><span>Andel vinster</span></div><div><b class="num" style="color:${(st.avgR || 0) >= 0 ? 'var(--up)' : 'var(--dn)'}">${st.avgR == null ? '–' : (st.avgR >= 0 ? '+' : '') + nf(st.avgR, 2) + ' R'}</b><span>Snitt per affär</span></div><div><b class="num">${kr(st.totalKr)}</b><span>Resultat totalt</span></div>`;
     $('jlist').innerHTML = j.length ? j.map(t => {
       const r = t.exit != null ? (t.exit - t.entry) / (t.entry - (t.stop0 ?? t.stop)) : null;
-      return `<li><span><b>${esc(t.name)}</b><br><span class="small mut">${esc(t.date)} · ${esc(t.shares)} st · köp ${nf(t.entry)} · stop ${nf(t.stop)}${t.exit != null ? ` · sålt ${nf(t.exit)}` : ''}</span>${t.why ? `<br><span class="small mut">${esc(t.why)}</span>` : ''}</span>
-        ${r != null ? `<b class="num" style="color:${r >= 0 ? 'var(--up)' : 'var(--dn)'}">${r >= 0 ? '+' : ''}${nf(r, 1)} R</b>` : `<span style="display:grid;gap:6px"><button data-close="${t.id}">Stäng</button><button data-stop="${t.id}">Ändra stop</button><button data-rm="${t.id}" aria-label="Radera">Radera</button></span>`}</li>`;
+      return `<li style="flex-wrap:wrap"><span><b>${esc(t.name)}</b><br><span class="small mut">${esc(t.date)} · ${esc(t.shares)} st · köp ${nf(t.entry)} · stop ${nf(t.stop)}${t.target ? ` · mål ${nf(t.target)}` : ''}${t.exit != null ? ` · sålt ${nf(t.exit)}` : ''}</span>${t.why ? `<br><span class="small mut">${esc(t.why)}</span>` : ''}</span>
+        ${r != null ? `<b class="num" style="color:${r >= 0 ? 'var(--up)' : 'var(--dn)'}">${r >= 0 ? '+' : ''}${nf(r, 1)} R</b>` : `<span style="display:grid;gap:6px"><button data-close="${t.id}">Stäng</button><button data-stop="${t.id}">Ändra stop</button><button data-rm="${t.id}" aria-label="Radera">Radera</button></span>`}${t.exit == null && t.symbol ? `<div class="live" id="live-${t.id}" style="flex-basis:100%"><span class="mut">Hämtar kurs …</span></div>` : ''}</li>`;
     }).join('') : '<li class="mut">Inga affärer än.</li>';
+    j.filter(t => t.exit == null && t.symbol).forEach(liveTrade);
+  }
+  /* Följ en öppen affär: aktuell kurs, resultat och vad du ska göra nu */
+  async function liveTrade(t) {
+    const el = () => $('live-' + t.id);
+    try {
+      const d = await chart(t.symbol);
+      const start = Date.parse(t.date + 'T00:00:00Z') / 1000 + 86400;
+      const since = d.c.map((c, i) => [d.t[i], c]).filter(([tt, c]) => c != null && tt >= start).map(x => x[1]);
+      const all = d.c.filter(c => c != null), price = all[all.length - 1];
+      const q = { price, highClose: Math.max(t.entry, price, ...since), days: since.length };
+      const R0 = t.entry - (t.stop0 ?? t.stop), rNow = R0 > 0 ? (price - t.entry) / R0 : 0;
+      const pnl = (price - t.entry) * t.shares * (t.fx || 1);
+      const al = Analys.tradeAlerts(t, q, {}).alerts.map(x => x.id);
+      const todo = al.includes('stop') ? ['dn', 'Kursen är under din stop loss. Kontrollera att säljordern gått igenom hos Avanza.']
+        : al.includes('t2') ? ['up', 'Mål 2 nått. Sälj resten eller dra upp stop loss tätt under kursen.']
+        : al.includes('t1') ? ['up', `Mål 1 nått. Sälj hälften och flytta stop till minst ${nf(t.entry)}.`]
+        : al.includes('r1') ? ['up', `+1R nått. Flytta stop loss till köppriset ${nf(t.entry)} (Ändra stop här och hos Avanza).`]
+        : al.includes('time') ? ['', `Tidsstopp: ${q.days} handelsdagar utan att nå målet. Enligt planen säljer du.`]
+        : ['', `Håll. Låt planen jobba. Dag ${q.days} av högst ${t.timeStop || '–'}.`];
+      const lo = t.stop0 ?? t.stop, hi = t.target2 || t.target || t.entry + 3 * R0, span = hi - lo || 1;
+      const pos = v => Math.max(0, Math.min(100, (v - lo) / span * 100));
+      if (!el()) return;
+      el().innerHTML = `<div class="row"><span>Nu <b class="num">${nf(price)}</b></span><b class="num ${pnl >= 0 ? 'up' : 'dn'}">${pnl >= 0 ? '+' : ''}${kr(pnl)} (${rNow >= 0 ? '+' : ''}${nf(rNow, 1)}R)</b></div>
+        <div class="lb" style="--s:${pos(t.entry)}%;--e:${pos(t.target || hi)}%"><i style="left:${pos(price)}%"></i></div>
+        <div class="row small mut"><span>Stop ${nf(lo)}</span><span>Köp ${nf(t.entry)}</span><span>Mål ${nf(t.target || hi)}</span></div>
+        <div class="${todo[0]}" style="margin-top:6px;font-weight:600">${todo[1]}</div>`;
+    } catch (e) { if (el()) el().innerHTML = '<span class="mut">Kunde inte hämta kursen just nu.</span>'; }
   }
   $('jlist').addEventListener('click', e => {
     const c = e.target.closest('[data-close]'), rm = e.target.closest('[data-rm]'), sb = e.target.closest('[data-stop]');
@@ -355,6 +391,15 @@
     const v = parseFloat($('closeForm').exit.value); if (!isFinite(v)) return;
     const j = store.get('journal', []); const t = j.find(x => x.id === closing); if (t) { t.exit = v; t.closed = today(); }
     store.set('journal', j); closing = null; sync(); renderJournal();
+  });
+  $('buyDlg').addEventListener('close', () => {
+    if ($('buyDlg').returnValue !== 'ok' || !current) return;
+    const f = $('buyForm'), a = current.a, entry = +f.entry.value, stop = +f.stop.value, shares = Math.floor(+f.shares.value);
+    if (!(entry > 0 && stop > 0 && stop < entry && shares > 0)) return;
+    const R = entry - stop, k = 2 * R / a.atr;
+    const j = store.get('journal', []);
+    j.unshift({ id: Date.now(), name: current.name, symbol: current.symbol, sector: current.sector, currency: current.currency, entry, stop0: stop, stop, target: +(entry + 2 * R).toFixed(2), target2: +(entry + 3 * R).toFixed(2), atr: +a.atr.toFixed(3), timeStop: Math.max(5, Math.round(k * k * 1.5)), shares, fx: current.fx, date: today(), why: `Aktiekollen: ${a.verdict.title}, risk ${a.risk.score}/10` });
+    store.set('journal', j); sync(); show('journal');
   });
   let editing = null;
   $('stopDlg').addEventListener('close', () => {
