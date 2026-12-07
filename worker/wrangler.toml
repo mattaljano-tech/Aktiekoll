@@ -1,6 +1,8 @@
 name = "aktiekollen-data"
 main = "worker.js"
 compatibility_date = "2026-11-01"
+workers_dev = true
+preview_urls = false
 
 # Schemalagda körningar (UTC). Workern kollar själv svensk tid, så sommar/vintertid spelar ingen roll.
 #  - var 15:e minut vardagar: kollar dina öppna affärer medan börsen är öppen
