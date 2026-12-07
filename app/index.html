@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Aktiekollen</title>
+<meta name="description" content="Sök en aktie och se riskbetyg, trend, stop loss, mål och positionsstorlek enligt dina egna swingregler.">
+<meta name="theme-color" content="#1240e0">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f4f6fc,#090c16);--card:light-dark(#fff,#121829);--ink:light-dark(#0b0f1c,#e8ecf8);--mut:light-dark(#5b6378,#98a1b7);--line:light-dark(#dde3f2,#232c48);--cob:#1240e0;--cobt:light-dark(#1240e0,#7b96ff);--up:light-dark(#0a8a4a,#3ddc84);--dn:light-dark(#cf2a2a,#ff6b6b);--amb:light-dark(#b06400,#ffb84d);--zone:light-dark(#eef2ff,#172045)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
+body{padding-bottom:calc(76px + env(safe-area-inset-bottom));overflow-x:clip}
+h1,h2,h3{margin:0;line-height:1.15;letter-spacing:-.01em}
+button,input,select{font:inherit;font-size:16px;color:inherit}
+button{min-height:44px;border-radius:12px;border:1.5px solid var(--line);background:var(--card);padding:8px 14px;cursor:pointer}
+button.pri{background:var(--cob);border-color:var(--cob);color:#fff;font-weight:600}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--cobt);outline-offset:2px}
+input,select{min-height:46px;border:1.5px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--card);width:100%}
+.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+.mut{color:var(--mut)}.small{font-size:13px}
+.top{background:var(--cob);color:#fff;padding:calc(14px + env(safe-area-inset-top)) 16px 18px}
+.top .row{display:flex;align-items:center;justify-content:space-between;gap:10px;max-width:760px;margin:0 auto}
+.logo{display:flex;align-items:center;gap:10px;font-weight:700;font-size:20px}
+.logo svg{width:28px;height:28px}
+.demo{font-size:12px;background:rgba(255,255,255,.2);padding:3px 9px;border-radius:999px}
+main{max-width:760px;margin:0 auto;padding:16px}
+.view[hidden]{display:none}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px;margin-bottom:14px}
+.card h3{font-size:17px;margin-bottom:10px}
+.search{position:relative;margin-top:-34px}
+.search input{padding-left:44px;min-height:54px;border-radius:16px;box-shadow:0 6px 20px rgba(10,20,60,.12);border-color:transparent}
+.search svg{position:absolute;left:14px;top:16px;width:22px;height:22px;color:var(--mut)}
+.results{list-style:none;margin:8px 0 0;padding:0;background:var(--card);border-radius:16px;border:1px solid var(--line);overflow:hidden}
+.results:empty{display:none}
+.results li button{all:unset;display:flex;justify-content:space-between;gap:12px;width:100%;padding:13px 16px;border-bottom:1px solid var(--line);cursor:pointer;box-sizing:border-box}
+.results li:last-child button{border-bottom:0}
+.results li button:focus-visible{outline:3px solid var(--cobt);outline-offset:-3px}
+.results b{display:block}.results .ex{font-size:13px;color:var(--mut);white-space:nowrap}
+.empty{text-align:center;padding:36px 12px;color:var(--mut)}
+.empty svg{width:120px;height:80px;margin-bottom:8px}
+.qhead{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap;margin:6px 0 14px}
+.qhead h2{font-size:24px}.qprice{text-align:right}.qprice b{font-size:26px;display:block}
+.verdict{display:grid;grid-template-columns:64px minmax(0,1fr);gap:14px;align-items:center;border:0;color:#fff}
+.verdict.gron{background:linear-gradient(135deg,#0a7a42,#12a45a)}.verdict.gul{background:linear-gradient(135deg,#a35a00,#d98a12)}.verdict.rod{background:linear-gradient(135deg,#a51f1f,#d83a3a)}
+.light{width:64px;height:64px;border-radius:50%;background:rgba(255,255,255,.22);display:grid;place-items:center}
+.light i{width:30px;height:30px;border-radius:50%;background:#fff;box-shadow:0 0 18px #fff}
+.verdict h2{font-size:22px;margin-bottom:4px}.verdict p{margin:0;opacity:.95}
+.plan{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.pl{background:var(--zone);border-radius:14px;padding:12px}
+.pl span{font-size:13px;color:var(--mut);display:block}.pl b{font-size:20px}.pl small{display:block;font-size:13px;color:var(--mut)}
+.pl.stop b{color:var(--dn)}.pl.tgt b{color:var(--up)}
+.steps{margin:12px 0 0;padding-left:20px}.steps li{margin:6px 0}
+.fig{position:relative;height:240px}.fig svg{position:absolute;inset:0;width:100%;height:100%}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;color:var(--mut);margin-top:8px}
+.legend span::before{content:"";display:inline-block;width:14px;height:3px;margin-right:6px;vertical-align:middle;background:var(--c)}
+.gauge{display:flex;align-items:center;gap:16px;margin-bottom:12px}
+.gauge .sc{font-size:44px;font-weight:700;line-height:1}
+.segs{display:grid;grid-template-columns:repeat(10,1fr);gap:3px;flex:1}
+.segs i{height:14px;border-radius:3px;background:var(--line)}
+.bars{display:grid;gap:8px}.bar{display:grid;grid-template-columns:100px minmax(0,1fr) 34px;gap:10px;align-items:center;font-size:14px}
+.bar .t{height:10px;border-radius:5px;background:var(--line);overflow:hidden}.bar .t i{display:block;height:100%;border-radius:5px}
+.kv{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px;margin-top:14px}
+.kv div{border-top:1px solid var(--line);padding-top:6px}.kv span{font-size:13px;color:var(--mut);display:block}.kv b{font-size:17px}
+.checks{list-style:none;padding:0;margin:0}
+.checks li{display:grid;grid-template-columns:26px minmax(0,1fr);gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
+.checks li:last-child{border-bottom:0}.checks svg{width:22px;height:22px;margin-top:1px}
+.checks small{display:block;color:var(--mut);font-size:13px}
+.fund label{display:flex;gap:10px;align-items:flex-start;padding:8px 0;cursor:pointer}
+.fund input{width:22px;height:22px;min-height:0;flex:none;accent-color:var(--cob);margin-top:1px}
+.actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.form label{display:grid;gap:4px;font-size:14px;color:var(--mut)}
+.form .full{grid-column:1/-1}
+.list{list-style:none;margin:0;padding:0}
+.list li{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 0;border-bottom:1px solid var(--line)}
+.list li:last-child{border-bottom:0}.list li>span:first-child{flex:1}input[type=date]{min-width:0;max-width:100%}
+.dot{width:12px;height:12px;border-radius:50%;flex:none;display:inline-block;margin-right:8px;vertical-align:middle}
+.dot.gron{background:var(--up)}.dot.gul{background:var(--amb)}.dot.rod{background:var(--dn)}.dot.none{background:var(--line)}
+.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.stats div{background:var(--zone);border-radius:14px;padding:12px}.stats b{font-size:22px;display:block}.stats span{font-size:13px;color:var(--mut)}
+.err{background:color-mix(in srgb,var(--dn) 12%,var(--card));border-color:var(--dn)}
+.loading{display:flex;gap:10px;align-items:center;color:var(--mut);padding:24px 4px}
+.spin{width:22px;height:22px;border:3px solid var(--line);border-top-color:var(--cobt);border-radius:50%;animation:sp 0.8s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+.tabs{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(4,1fr);padding-bottom:env(safe-area-inset-bottom);z-index:10}
+.tabs button{all:unset;display:grid;place-items:center;gap:2px;padding:9px 0 8px;font-size:12px;color:var(--mut);cursor:pointer;text-align:center}
+.tabs button svg{width:24px;height:24px}
+.tabs button[aria-current=page]{color:var(--cobt);font-weight:600}
+.tabs button:focus-visible{outline:3px solid var(--cobt);outline-offset:-4px}
+.disc{font-size:12px;color:var(--mut);text-align:center;margin:18px 6px}
+dialog{border:0;border-radius:18px;background:var(--card);color:var(--ink);padding:20px;width:min(92vw,420px)}
+dialog::backdrop{background:rgba(5,10,30,.5)}
+@media (max-width:380px){.plan,.kv,.form,.stats{grid-template-columns:minmax(0,1fr)}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header class="top"><div class="row">
+  <div class="logo"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#fff"/><path d="M6 22l6-7 5 4 9-10" fill="none" stroke="#1240e0" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><circle cx="26" cy="9" r="2.5" fill="#12a45a"/></svg>Aktiekollen</div>
+  <span class="demo" id="demoTag" hidden>Demoläge</span>
+</div></header>
+
+<main>
+  <!-- ANALYS -->
+  <section class="view" id="v-analys">
+    <div class="search">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5" stroke-linecap="round"/></svg>
+      <input id="q" type="search" placeholder="Sök aktie, t.ex. Volvo eller Investor" autocomplete="off" aria-label="Sök aktie">
+      <ul class="results" id="results"></ul>
+    </div>
+    <div id="out">
+      <div class="empty">
+        <svg viewBox="0 0 120 80" aria-hidden="true"><rect x="0" y="0" width="120" height="80" rx="12" fill="var(--zone)"/><path d="M12 60l22-20 18 12 22-26 18 10 16-16" fill="none" stroke="var(--cobt)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/><line x1="70" y1="48" x2="110" y2="48" stroke="var(--dn)" stroke-width="2.5" stroke-dasharray="5 4"/><line x1="70" y1="18" x2="110" y2="18" stroke="var(--up)" stroke-width="2.5" stroke-dasharray="5 4"/></svg>
+        <p>Sök på en aktie för att se riskbetyg, trend, stop loss, mål och hur många aktier du kan köpa enligt dina regler.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- BEVAKNING -->
+  <section class="view" id="v-bevakning" hidden>
+    <div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:6px"><h3 style="margin:0">Bevakningslista</h3><button id="refreshAll">Uppdatera alla</button></div>
+      <p class="small mut" style="margin:0 0 6px">Färgen visar senaste analysens läge. Tryck på en aktie för en ny analys.</p>
+      <ul class="list" id="watch"></ul></div>
+  </section>
+
+  <!-- JOURNAL -->
+  <section class="view" id="v-journal" hidden>
+    <div class="card"><h3>Så går det</h3><div class="stats" id="jstats"></div>
+      <p class="small mut" style="margin:10px 0 0">Efter 30 stängda affärer vet du om metoden fungerar. Positivt snitt-R betyder att den tjänar pengar.</p></div>
+    <div class="card"><h3>Affärer</h3><ul class="list" id="jlist"></ul></div>
+    <div class="card"><h3>Lägg till affär manuellt</h3>
+      <form class="form" id="jform">
+        <label class="full">Aktie<input name="name" required placeholder="T.ex. Volvo B"></label>
+        <label>Köppris<input name="entry" type="number" step="0.01" inputmode="decimal" required></label>
+        <label>Stop loss<input name="stop" type="number" step="0.01" inputmode="decimal" required></label>
+        <label>Antal<input name="shares" type="number" inputmode="numeric" required></label>
+        <label>Datum<input name="date" type="date" required></label>
+        <label class="full">Varför köpte du?<input name="why" placeholder="Upplägg och signaler"></label>
+        <button class="pri full" type="submit">Spara affär</button>
+      </form></div>
+  </section>
+
+  <!-- INSTÄLLNINGAR -->
+  <section class="view" id="v-installningar" hidden>
+    <div class="card"><h3>Dina regler</h3>
+      <form class="form" id="sform">
+        <label>Kassa för aktiehandel (kr)<input name="cash" type="number" inputmode="decimal" min="0"></label>
+        <label>Risk per affär (%)<input name="riskPct" type="number" step="0.1" min="0.1" max="5" inputmode="decimal"></label>
+        <label class="full">Adress till din Worker<input name="worker" type="url" placeholder="https://aktiekollen-data.dittnamn.workers.dev"></label>
+        <p class="small mut full" style="margin:0">Utan Worker-adress körs appen i demoläge med påhittade kurser. Se README för hur du sätter upp Workern på Cloudflare.</p>
+        <button class="pri full" type="submit">Spara</button>
+      </form>
+      <p id="sMsg" class="small" style="margin:10px 0 0"></p>
+    </div>
+    <div class="card"><h3>Så räknar appen</h3>
+      <ul class="small" style="padding-left:18px;margin:0">
+        <li><b>Riskbetyg 1–10</b>: volatilitet senaste året (35 %), största fall senaste 3 åren (25 %), beta mot OMXS30 (20 %) och omsättning per dag (20 %).</li>
+        <li><b>Stop loss</b>: strax under närmaste stöd om det ligger 1–3 ATR bort, annars 2 × ATR under kursen.</li>
+        <li><b>Mål</b>: 2R (sälj hälften) och 3R. R = köppris minus stop loss.</li>
+        <li><b>Hålltid</b>: uppskattad från hur långt aktien brukar röra sig per dag (ATR). En rörelse på k ATR tar ungefär k² handelsdagar.</li>
+        <li><b>Antal aktier</b>: kassa × risk % delat med R, högst 15 % av kassan i en aktie.</li>
+        <li><b>Grönt läge</b> kräver alla sju villkoren i swing-upplägget från Aktieskolan.</li>
+      </ul></div>
+    <div class="card"><h3>Data</h3><p class="small mut" style="margin:0 0 10px">Bevakning, journal och inställningar sparas bara i den här enheten.</p><button id="wipe">Rensa all data</button></div>
+  </section>
+
+  <p class="disc">Aktiekollen räknar fram tumregler från historiska kurser. Det är inte finansiell rådgivning och den kan inte förutse framtida kurser. Kontrollera alltid bolagets fundamenta och fatta beslutet själv.</p>
+</main>
+
+<nav class="tabs" aria-label="Huvudmeny">
+  <button data-v="analys" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5" stroke-linecap="round"/></svg>Analys</button>
+  <button data-v="bevakning"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z" stroke-linejoin="round"/></svg>Bevakning</button>
+  <button data-v="journal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4" stroke-linecap="round"/></svg>Journal</button>
+  <button data-v="installningar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" stroke-linecap="round"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>Inställningar</button>
+</nav>
+
+<dialog id="closeDlg"><form method="dialog" id="closeForm">
+  <h3 style="margin-bottom:10px">Stäng affär</h3>
+  <p class="small mut" id="closeInfo"></p>
+  <label class="small mut">Säljpris<input name="exit" type="number" step="0.01" inputmode="decimal" required></label>
+  <div class="actions" style="margin-top:14px"><button value="cancel" formnovalidate>Avbryt</button><button class="pri" value="ok">Spara</button></div>
+</form></dialog>
+
+<script src="analys.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

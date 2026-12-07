@@ -1,0 +1,8 @@
+name = "aktiekollen-data"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+
+[vars]
+# Byt till din apps adress när den är publicerad, t.ex. "https://aktiekollen.pages.dev"
+# "*" tillåter alla, bra för att testa.
+ALLOWED_ORIGINS = "*"

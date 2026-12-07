@@ -1,0 +1,199 @@
+/* Aktiekollen – analysmotor.
+   Rena funktioner som räknar på daglig kurshistorik (OHLCV).
+   Fungerar både i webbläsaren (window.Analys) och i Node (för tester). */
+(function (root) {
+  'use strict';
+
+  const last = a => a[a.length - 1];
+  const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
+  const mean = a => a.reduce((s, x) => s + x, 0) / (a.length || 1);
+  const std = a => { const m = mean(a); return Math.sqrt(mean(a.map(x => (x - m) ** 2))); };
+
+  /* Rensa bort dagar där Yahoo saknar värden */
+  function clean(d) {
+    const out = { t: [], o: [], h: [], l: [], c: [], v: [] };
+    for (let i = 0; i < d.c.length; i++) {
+      if ([d.o[i], d.h[i], d.l[i], d.c[i]].some(x => x == null || !isFinite(x))) continue;
+      out.t.push(d.t[i]); out.o.push(d.o[i]); out.h.push(d.h[i]); out.l.push(d.l[i]); out.c.push(d.c[i]); out.v.push(d.v[i] || 0);
+    }
+    return out;
+  }
+
+  function sma(a, n) {
+    const out = new Array(a.length).fill(null); let s = 0;
+    for (let i = 0; i < a.length; i++) { s += a[i]; if (i >= n) s -= a[i - n]; if (i >= n - 1) out[i] = s / n; }
+    return out;
+  }
+
+  /* RSI enligt Wilder */
+  function rsi(c, n = 14) {
+    const out = new Array(c.length).fill(null); if (c.length <= n) return out;
+    let g = 0, l = 0;
+    for (let i = 1; i <= n; i++) { const d = c[i] - c[i - 1]; g += Math.max(d, 0); l += Math.max(-d, 0); }
+    g /= n; l /= n; out[n] = l === 0 ? 100 : 100 - 100 / (1 + g / l);
+    for (let i = n + 1; i < c.length; i++) {
+      const d = c[i] - c[i - 1];
+      g = (g * (n - 1) + Math.max(d, 0)) / n; l = (l * (n - 1) + Math.max(-d, 0)) / n;
+      out[i] = l === 0 ? 100 : 100 - 100 / (1 + g / l);
+    }
+    return out;
+  }
+
+  /* Average True Range enligt Wilder */
+  function atr(h, l, c, n = 14) {
+    const tr = h.map((_, i) => i === 0 ? h[0] - l[0] : Math.max(h[i] - l[i], Math.abs(h[i] - c[i - 1]), Math.abs(l[i] - c[i - 1])));
+    const out = new Array(c.length).fill(null); if (c.length <= n) return out;
+    let a = mean(tr.slice(1, n + 1)); out[n] = a;
+    for (let i = n + 1; i < c.length; i++) { a = (a * (n - 1) + tr[i]) / n; out[i] = a; }
+    return out;
+  }
+
+  function maxDrawdown(c) {
+    let peak = c[0], mdd = 0;
+    for (const x of c) { peak = Math.max(peak, x); mdd = Math.max(mdd, (peak - x) / peak); }
+    return mdd;
+  }
+
+  const logRet = c => c.slice(1).map((x, i) => Math.log(x / c[i]));
+
+  /* Beta mot index, på dagar som finns i båda serierna (senaste året) */
+  function beta(d, idx) {
+    if (!idx || !idx.c || idx.c.length < 60) return null;
+    const day = t => Math.floor(t / 86400);
+    const im = new Map(); idx.t.forEach((t, i) => im.set(day(t), idx.c[i]));
+    const pairs = [];
+    for (let i = 1; i < d.c.length; i++) {
+      const a = im.get(day(d.t[i])), b = im.get(day(d.t[i - 1]));
+      if (a && b) pairs.push([Math.log(d.c[i] / d.c[i - 1]), Math.log(a / b)]);
+    }
+    const p = pairs.slice(-250); if (p.length < 60) return null;
+    const mx = mean(p.map(x => x[0])), my = mean(p.map(x => x[1]));
+    let cov = 0, vy = 0; p.forEach(([x, y]) => { cov += (x - mx) * (y - my); vy += (y - my) ** 2; });
+    return vy ? cov / vy : null;
+  }
+
+  /* Svängbottnar och svängtoppar (pivot med k dagar på varje sida) */
+  function pivots(h, l, k = 5) {
+    const lows = [], highs = [];
+    for (let i = k; i < l.length - k; i++) {
+      let lo = true, hi = true;
+      for (let j = i - k; j <= i + k; j++) { if (l[j] < l[i]) lo = false; if (h[j] > h[i]) hi = false; }
+      if (lo) lows.push({ i, p: l[i] }); if (hi) highs.push({ i, p: h[i] });
+    }
+    return { lows, highs };
+  }
+
+  /* Riskbetyg 1–10 (10 = högst risk) */
+  function riskScore(m) {
+    const sVol = clamp((m.vol - 0.15) / 0.40 * 10, 0, 10);
+    const sDd = clamp(m.mdd / 0.60 * 10, 0, 10);
+    const sBeta = m.beta == null ? 5 : clamp((m.beta - 0.5) / 1.5 * 10, 0, 10);
+    const sLiq = m.turnover > 0 ? clamp((Math.log10(50e6) - Math.log10(m.turnover)) / (Math.log10(50e6) - Math.log10(2e5)) * 10, 0, 10) : 10;
+    const s = 0.35 * sVol + 0.25 * sDd + 0.20 * sBeta + 0.20 * sLiq;
+    const score = clamp(Math.round(1 + s * 0.9), 1, 10);
+    return { score, level: score <= 3 ? 'Låg' : score <= 6 ? 'Medel' : 'Hög', parts: { volatilitet: sVol, drawdown: sDd, beta: sBeta, likviditet: sLiq } };
+  }
+
+  /* Huvudfunktion: allt appen visar */
+  function analyze(raw, idx, opts = {}) {
+    const d = clean(raw);
+    const n = d.c.length;
+    if (n < 210) throw new Error('För kort historik: aktien behöver minst 210 handelsdagar för analysen.');
+    const cash = opts.cash || 50000, riskPct = opts.riskPct || 1, fx = opts.fx || 1;
+    const c = d.c, price = last(c);
+    const m50 = sma(c, 50), m200 = sma(c, 200), r = rsi(c), a = atr(d.h, d.l, c);
+    const ma50 = last(m50), ma200 = last(m200), ma200Prev = m200[n - 21], rsiNow = last(r), atrNow = last(a);
+    const yr = c.slice(-252);
+    const vol = std(logRet(yr)) * Math.sqrt(252);
+    const mdd = maxDrawdown(c.slice(-756));
+    const b = beta(d, idx ? clean(idx) : null);
+    const turnover = mean(d.c.slice(-60).map((x, i) => x * d.v[n - 60 + i])) * fx;
+    const hi52 = Math.max(...d.h.slice(-252)), lo52 = Math.min(...d.l.slice(-252));
+    const chg1d = price / c[n - 2] - 1, chg1y = price / c[Math.max(0, n - 252)] - 1;
+
+    const pv = pivots(d.h.slice(-130), d.l.slice(-130));
+    const off = n - Math.min(130, n);
+    const support = pv.lows.filter(x => x.p < price).sort((x, y) => y.p - x.p)[0];
+    const resist = pv.highs.filter(x => x.p > price * 1.005).sort((x, y) => x.p - y.p)[0];
+
+    /* Stop loss: under närmaste stöd om det ligger 1–3 ATR bort, annars 2 ATR */
+    let stop = price - 2 * atrNow, stopWhy = '2 × ATR under kursen';
+    if (support) {
+      const s = support.p - 0.25 * atrNow;
+      if (price - s >= 1 * atrNow && price - s <= 3 * atrNow) { stop = s; stopWhy = 'strax under närmaste stöd'; }
+    }
+    const R = price - stop;
+    const target = price + 2 * R;
+    const target2 = price + 3 * R;
+    const resistance = resist ? resist.p : (hi52 > price * 1.005 ? hi52 : null);
+    const rrToRes = resistance ? (resistance - price) / R : Infinity;
+
+    /* Hålltid: en slumpmässig kurs behöver ungefär k² dagar för att röra sig k ATR */
+    const k = (target - price) / atrNow;
+    const days = k * k;
+    const hold = { min: Math.max(3, Math.round(days * 0.6)), max: Math.round(days * 1.5), timeStop: Math.round(days * 1.5) };
+
+    const risk = riskScore({ vol, mdd, beta: b, turnover });
+
+    const checks = [
+      { id: 'trend', ok: price > ma200 && ma200 > ma200Prev, must: true, text: 'Upptrend: kursen över ett stigande MA200', val: `MA200 ${ma200.toFixed(2)}, ${ma200 > ma200Prev ? 'stigande' : 'fallande'}` },
+      { id: 'liq', ok: turnover >= 1e6, must: true, text: 'Tillräcklig likviditet: minst 1 Mkr per dag', val: fmtMkr(turnover) },
+      { id: 'pull', ok: price >= ma50 * 0.97 && price <= ma50 * 1.06, text: 'Nära MA50 (köpläge efter rekyl, inte utdragen)', val: `${((price / ma50 - 1) * 100).toFixed(1)} % från MA50` },
+      { id: 'rsi', ok: rsiNow >= 35 && rsiNow <= 65, text: 'RSI mellan 35 och 65 (inte överköpt)', val: `RSI ${rsiNow.toFixed(0)}` },
+      { id: 'turn', ok: price > c[n - 4], text: 'Har vänt upp de senaste dagarna', val: `${((price / c[n - 4] - 1) * 100).toFixed(1)} % på 3 dagar` },
+      { id: 'rr', ok: rrToRes >= 2, text: 'Minst 2R upp till närmaste motstånd', val: resistance ? `${rrToRes.toFixed(1)} R till ${resistance.toFixed(2)}` : 'Inget motstånd i närheten' },
+      { id: 'risk', ok: risk.score <= 7, text: 'Riskbetyg högst 7', val: `${risk.score} / 10` }
+    ];
+    const mustOk = checks.filter(x => x.must).every(x => x.ok);
+    const okCount = checks.filter(x => x.ok).length;
+    let verdict;
+    if (!mustOk || risk.score >= 9) verdict = { light: 'rod', title: 'Avstå enligt reglerna', text: !checks[0].ok ? 'Aktien är inte i en upptrend. Swing-upplägget handlar bara med trenden.' : !checks[1].ok ? 'För låg omsättning. Det kan bli svårt att sälja när du vill.' : 'Risken är mycket hög.' };
+    else if (okCount === checks.length) verdict = { light: 'gron', title: 'Köpläge enligt reglerna', text: 'Alla villkor i swing-upplägget är uppfyllda. Kontrollera fundamentan innan du köper.' };
+    else verdict = { light: 'gul', title: 'Bevaka', text: 'Trenden är rätt, men alla villkor är inte uppfyllda. Lägg aktien på bevakning och vänta på bättre läge.' };
+
+    /* Positionsstorlek */
+    const riskKr = cash * riskPct / 100;
+    let shares = Math.floor(riskKr / (R * fx));
+    const capShares = Math.floor(cash * 0.15 / (price * fx));
+    const capped = shares > capShares; if (capped) shares = capShares;
+
+    return {
+      price, chg1d, chg1y, ma50, ma200, rsi: rsiNow, atr: atrNow, vol, mdd, beta: b, turnover, hi52, lo52,
+      support: support ? support.p : null, resistance, stop, stopWhy, R, target, target2, rrToRes, hold, risk, checks, verdict,
+      position: { shares, value: shares * price * fx, maxLoss: shares * R * fx, riskKr, capped },
+      series: { t: d.t.slice(-252), c: c.slice(-252), m50: m50.slice(-252), m200: m200.slice(-252) },
+      pivotOffset: off
+    };
+  }
+
+  function fmtMkr(x) { return x >= 1e6 ? (x / 1e6).toFixed(1).replace('.', ',') + ' Mkr/dag' : Math.round(x / 1e3) + ' tkr/dag'; }
+
+  /* Exempeldata för demoläget, så att appen går att prova utan Worker */
+  function demoSeries(seed, drift = 0.0006) {
+    let s = seed >>> 0 || 1; const rnd = () => { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; return (s >>> 0) / 4294967296; };
+    const g = () => { let u = 0, v = 0; while (!u) u = rnd(); while (!v) v = rnd(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+    const d = { t: [], o: [], h: [], l: [], c: [], v: [] }; let p = 100, t = Date.UTC(2023, 11, 1) / 1000;
+    for (let i = 0; i < 760; i++) {
+      t += 86400; const wd = new Date(t * 1000).getUTCDay(); if (wd === 0 || wd === 6) { i--; continue; }
+      const o = p; p = p * Math.exp(drift + 0.017 * g()); const hi = Math.max(o, p) * (1 + rnd() * 0.01), lo = Math.min(o, p) * (1 - rnd() * 0.01);
+      d.t.push(t); d.o.push(o); d.h.push(hi); d.l.push(lo); d.c.push(p); d.v.push(Math.round(80000 + rnd() * 120000));
+    }
+    return d;
+  }
+
+  /* Journalstatistik */
+  function journalStats(trades) {
+    const closed = trades.filter(t => t.exit != null);
+    const rs = closed.map(t => (t.exit - t.entry) / (t.entry - t.stop));
+    const wins = rs.filter(x => x > 0);
+    return {
+      count: closed.length, open: trades.length - closed.length,
+      winRate: closed.length ? wins.length / closed.length : null,
+      avgR: rs.length ? mean(rs) : null,
+      totalKr: closed.reduce((s, t) => s + (t.exit - t.entry) * t.shares * (t.fx || 1), 0)
+    };
+  }
+
+  const api = { clean, sma, rsi, atr, maxDrawdown, beta, pivots, riskScore, analyze, demoSeries, journalStats, fmtMkr };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Analys = api;
+})(typeof window !== 'undefined' ? window : globalThis);
