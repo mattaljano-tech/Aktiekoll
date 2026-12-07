@@ -287,11 +287,15 @@ async function screenBatch(env, state, force, size = 40) {
   const maxP = maxPrice(state);
   let idx = null; try { idx = await chart(INDEX, '3y'); } catch (e) { }
   const bad = (await env.DB.get('badSymbols', 'json')) || {};
-  const batch = []; let k = 0, step = 0;
-  // Hoppa över symboler som saknades hos Yahoo senaste veckan
+  // Heta aktier först: de som är i köpläge eller nära (Bevaka med minst 3 poäng) kollas varje körning
+  const hot = force ? [] : Object.entries(scr.items || {})
+    .filter(([sym, x]) => UNIVERSE.includes(sym) && (x.light === 'gron' || (x.light === 'gul' && x.score >= 3)) && Date.now() - Date.parse(x.at) < 2 * 86400e3)
+    .sort((a, b) => b[1].score - a[1].score).slice(0, Math.floor(size / 2)).map(([sym]) => sym);
+  const batch = [...hot]; let k = 0, step = 0;
+  // Resten i tur och ordning. Hoppa över symboler som saknades hos Yahoo senaste veckan
   while (batch.length < size && step < UNIVERSE.length) {
     const sym = UNIVERSE[(cursor + step) % UNIVERSE.length]; step++;
-    if (bad[sym] && Date.now() - bad[sym] < 7 * 86400e3) continue;
+    if ((bad[sym] && Date.now() - bad[sym] < 7 * 86400e3) || batch.includes(sym)) continue;
     batch.push(sym);
   }
   let sent = 0;
@@ -299,8 +303,14 @@ async function screenBatch(env, state, force, size = 40) {
     try {
       const d = await chart(sym, '3y');
       const r = A.screen(d, idx, { dayFraction, cash: 50000, riskPct: 1 });
+      const wasBuy = (scr.items[sym] || {}).light === 'gron';
       scr.items[sym] = { ...r, name: d.name || sym, at: new Date().toISOString() };
-      if (r.score >= 6 && r.price <= maxP && !daily.alerted.includes(sym) && daily.alerted.length < 3 && (state && state.appUrl !== undefined || force)) {
+      const newBuy = r.light === 'gron' && !wasBuy;
+      if (newBuy && r.price <= maxP && !daily.alerted.includes(sym) && (state && state.appUrl !== undefined || force)) {
+        daily.alerted.push(sym);
+        await notify(env, { title: `Nytt köpläge: ${d.name || sym}`, msg: `Alla villkor är nu uppfyllda. Kurs ${f2(r.price)} (${pct(r.chg1d)} idag), stop loss ${f2(r.stop)}, mål ${f2(r.target)}. Öppna analysen och kontrollera fundamentan innan du köper.`, prio: 4, tags: ['green_circle'], click: clickUrl(state, sym) });
+        sent++;
+      } else if (r.score >= 6 && r.price <= maxP && !daily.alerted.includes(sym) && daily.alerted.length < 3 && (state && state.appUrl !== undefined || force)) {
         daily.alerted.push(sym);
         await notify(env, { title: `Kolla in: ${d.name || sym}`, msg: `${r.reasons.join('. ')}. Kurs ${f2(r.price)} (${pct(r.chg1d)} idag), riskbetyg ${r.risk}/10. Öppna analysen innan du gör något.`, prio: 3, tags: ['mag'], click: clickUrl(state, sym) });
         sent++;
@@ -310,10 +320,10 @@ async function screenBatch(env, state, force, size = 40) {
   await env.DB.put('badSymbols', JSON.stringify(bad));
   scr.updatedAt = new Date().toISOString();
   await env.DB.put('screen', JSON.stringify(scr));
-  await env.DB.put('screenCursor', JSON.stringify((cursor + step) % UNIVERSE.length));
+  await env.DB.put('screenCursor', JSON.stringify((cursor + step) % UNIVERSE.length)); // heta aktier flyttar inte markören
   if (cursor + step >= UNIVERSE.length) await env.DB.put('sweep', JSON.stringify({ lastFull: Date.now() }));
   await env.DB.put('daily', JSON.stringify(daily));
-  return { screened: batch.length, sent };
+  return { screened: batch.length, hot: hot.length, sent };
 }
 async function getDaily(env) {
   const d = (await env.DB.get('daily', 'json')) || {};
