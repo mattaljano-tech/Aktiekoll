@@ -99,7 +99,7 @@ export default {
         }
         if (url.pathname === '/run' && request.method === 'POST') {
           const mode = ['evening', 'screen', 'morning', 'news'].includes(url.searchParams.get('mode')) ? url.searchParams.get('mode') : 'intraday';
-          const res = mode === 'news' ? await scanNews(env, null, true) : mode === 'evening' ? await evening(env, true) : mode === 'screen' ? await screenBatch(env, null, true, 45) : mode === 'morning' ? await morning(env, true) : await intraday(env, true);
+          const res = mode === 'news' ? await scanNews(env, null, true) : mode === 'evening' ? await evening(env, true) : mode === 'screen' ? await screenBatch(env, null, true, 36) : mode === 'morning' ? await morning(env, true) : await intraday(env, true);
           return json({ ok: true, mode, ...res });
         }
         return json({ error: 'Okänd metod' }, 405);
@@ -133,6 +133,16 @@ export default {
         if (!/^[\^A-Za-z0-9.\-=]{1,20}$/.test(symbol)) return json({ error: 'Ogiltig symbol' }, 400);
         const ev = await getEvents(env, symbol);
         res = json(ev, 200, ev.ok ? 43200 : 600);
+      } else if (url.pathname === '/sector') {
+        const symbol = (url.searchParams.get('symbol') || '').trim();
+        if (!/^[\^A-Za-z0-9.\-=]{1,20}$/.test(symbol)) return json({ error: 'Ogiltig symbol' }, 400);
+        const secMap = (await env.DB.get('sectors', 'json')) || {};
+        let sec = secMap[symbol];
+        if (sec === undefined) { sec = await getSector(env, symbol); if (sec !== null) { secMap[symbol] = sec; await env.DB.put('sectors', JSON.stringify(secMap)); } }
+        const scr = (await env.DB.get('screen', 'json')) || { items: {} };
+        const st = sec ? sectorStats(scr.items, secMap)[sec] : null;
+        const members = sec ? Object.entries(scr.items).filter(([s]) => secMap[s] === sec).map(([s, x]) => ({ sym: s, name: x.name, aboveMa50: x.aboveMa50, ret20: x.ret20 })).sort((a, b) => b.ret20 - a.ret20) : [];
+        res = json({ name: sec || null, n: st ? st.n : 0, breadth: st ? st.breadth : null, mom: st ? st.mom : null, members: members.slice(0, 12) }, 200, 1800);
       } else if (url.pathname === '/news') {
         const q = (url.searchParams.get('q') || '').trim().slice(0, 80);
         const list = q ? await news(q, 8) : await marketNews();
@@ -209,6 +219,33 @@ async function getEvents(env, symbol) {
     } catch (e) { out.error = e.message; }
   }
   if (env.DB) await env.DB.put(key, JSON.stringify(out), { expirationTtl: 3 * 86400 });
+  return out;
+}
+
+/* ---------- Bransch (sektor) från Yahoo, sparas länge ---------- */
+const SECTOR_SV = { 'Industrials': 'Industri', 'Financial Services': 'Finans', 'Technology': 'Teknik', 'Healthcare': 'Hälsovård', 'Consumer Cyclical': 'Sällanköpsvaror', 'Consumer Defensive': 'Dagligvaror', 'Real Estate': 'Fastigheter', 'Basic Materials': 'Råvaror', 'Communication Services': 'Telekom och media', 'Energy': 'Energi', 'Utilities': 'Kraft och energiförsörjning' };
+async function getSector(env, symbol) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const a = await yahooAuth(env, attempt > 0);
+      const r = await fetch(`https://query2.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(symbol)}?modules=assetProfile&crumb=${encodeURIComponent(a.crumb)}`, { headers: { 'User-Agent': UA, Cookie: a.cookie } });
+      if (r.status === 401 || r.status === 403) continue;
+      const j = await r.json();
+      const ap = j.quoteSummary && j.quoteSummary.result && j.quoteSummary.result[0] && j.quoteSummary.result[0].assetProfile;
+      return ap && ap.sector ? (SECTOR_SV[ap.sector] || ap.sector) : '';
+    } catch (e) { }
+  }
+  return null;
+}
+/* Branschens läge räknat på de skannade aktierna: andel över MA50 och snittavkastning senaste månaden */
+function sectorStats(items, secMap) {
+  const g = {};
+  for (const [sym, x] of Object.entries(items || {})) {
+    const sec = secMap[sym]; if (!sec || x.aboveMa50 == null) continue;
+    (g[sec] = g[sec] || []).push(x);
+  }
+  const out = {};
+  for (const [sec, arr] of Object.entries(g)) out[sec] = { name: sec, n: arr.length, breadth: arr.filter(x => x.aboveMa50).length / arr.length, mom: arr.reduce((s, x) => s + (x.ret20 || 0), 0) / arr.length };
   return out;
 }
 
@@ -290,7 +327,15 @@ async function intraday(env, force) {
     const newsAt = (await env.DB.get('newsAt', 'json')) || 0;
     if (Date.now() - newsAt > 30 * 60e3 && now.mins >= 7 * 60 && now.mins < 22 * 60) await scanNews(env, null, false);
     const sweep = (await env.DB.get('sweep', 'json')) || {};
-    if (!sweep.lastFull || Date.now() - sweep.lastFull > 6 * 3600e3) return screenBatch(env, null, false, 45);
+    if (!sweep.lastFull || Date.now() - sweep.lastFull > 6 * 3600e3) return screenBatch(env, null, false, 36);
+    // Fyll på branscher för aktier som saknar det (40 per körning)
+    const secMap = (await env.DB.get('sectors', 'json')) || {};
+    const missing = UNIVERSE.filter(s => secMap[s] === undefined).slice(0, 40);
+    if (missing.length) {
+      for (const sym of missing) { const sec = await getSector(env, sym); if (sec !== null) secMap[sym] = sec; }
+      await env.DB.put('sectors', JSON.stringify(secMap));
+      return { sectorsFilled: missing.length };
+    }
     return { skipped: 'Börsen är stängd och skanningen är klar' };
   }
   const state = await env.DB.get('state', 'json');
@@ -311,7 +356,7 @@ async function intraday(env, force) {
   }
   if (trades.length) await env.DB.put('flags', JSON.stringify(flags));
   const nw = await scanNews(env, state, false).catch(() => ({ sent: 0 }));
-  const sc = await screenBatch(env, state, false, Math.max(10, 36 - Math.min(trades.length, 15) * 2));
+  const sc = await screenBatch(env, state, false, Math.max(8, 26 - Math.min(trades.length, 15) * 2));
   return { checked: trades.length, sent: sent + (sc.sent || 0) + (nw.sent || 0), screened: sc.screened, news: nw.found };
 }
 
@@ -338,15 +383,21 @@ async function screenBatch(env, state, force, size = 40) {
     if ((bad[sym] && Date.now() - bad[sym] < 7 * 86400e3) || batch.includes(sym)) continue;
     batch.push(sym);
   }
-  let sent = 0, evCount = 0;
+  // Cloudflares gratisnivå tillåter 50 externa anrop per körning: håll budgeten
+  let sent = 0, evCount = 0, secCount = 0;
+  const secMax = size >= 30 ? 6 : 2;
+  const secMap = (await env.DB.get('sectors', 'json')) || {};
+  const secStats = sectorStats(scr.items, secMap);
   for (const sym of batch) {
     try {
       const d = await chart(sym, '3y');
-      let r = A.screen(d, idx, { dayFraction, cash: 50000, riskPct: 1 });
+      if (secMap[sym] === undefined && secCount < secMax) { secCount++; const sec = await getSector(env, sym); if (sec !== null) secMap[sym] = sec; }
+      const sector = secMap[sym] ? secStats[secMap[sym]] : null;
+      let r = A.screen(d, idx, { dayFraction, cash: 50000, riskPct: 1, sector });
       // Köpläge? Kontrollera rapportdatum och X-dag innan det räknas som grönt
-      if (r.light === 'gron' && evCount < 4) { evCount++; const ev = await getEvents(env, sym).catch(() => null); if (ev && (ev.earnings || ev.exDiv)) r = A.screen(d, idx, { dayFraction, cash: 50000, riskPct: 1, events: ev }); }
+      if (r.light === 'gron' && evCount < 3) { evCount++; const ev = await getEvents(env, sym).catch(() => null); if (ev && (ev.earnings || ev.exDiv)) r = A.screen(d, idx, { dayFraction, cash: 50000, riskPct: 1, events: ev, sector }); }
       const wasBuy = (scr.items[sym] || {}).light === 'gron';
-      scr.items[sym] = { ...r, name: d.name || sym, at: new Date().toISOString() };
+      scr.items[sym] = { ...r, name: d.name || sym, sector: secMap[sym] || null, at: new Date().toISOString() };
       const newBuy = r.light === 'gron' && !wasBuy;
       if (newBuy && r.price <= maxP && !daily.alerted.includes(sym) && (state && state.appUrl !== undefined || force)) {
         daily.alerted.push(sym);
@@ -360,6 +411,7 @@ async function screenBatch(env, state, force, size = 40) {
     } catch (e) { if (e.status === 404) bad[sym] = Date.now(); }
   }
   await env.DB.put('badSymbols', JSON.stringify(bad));
+  if (secCount) await env.DB.put('sectors', JSON.stringify(secMap));
   scr.updatedAt = new Date().toISOString();
   await env.DB.put('screen', JSON.stringify(scr));
   await env.DB.put('screenCursor', JSON.stringify((cursor + step) % UNIVERSE.length)); // heta aktier flyttar inte markören

@@ -99,9 +99,9 @@
     show('analys');
     $('out').innerHTML = `<div class="loading"><div class="spin"></div>Hämtar kurser och räknar på ${esc(name || symbol)} …</div>`;
     try {
-      const [d, idx, events] = await Promise.all([chart(symbol), indexSeries(), isDemo() ? Promise.resolve({}) : api('/events?symbol=' + encodeURIComponent(symbol)).catch(() => ({}))]);
+      const [d, idx, events, sector] = await Promise.all([chart(symbol), indexSeries(), isDemo() ? Promise.resolve({}) : api('/events?symbol=' + encodeURIComponent(symbol)).catch(() => ({})), isDemo() ? Promise.resolve(null) : api('/sector?symbol=' + encodeURIComponent(symbol)).catch(() => null)]);
       const fx = await fxRate(d.currency);
-      const a = Analys.analyze(d, idx, { cash: settings.cash, riskPct: settings.riskPct, fx, events });
+      const a = Analys.analyze(d, idx, { cash: settings.cash, riskPct: settings.riskPct, fx, events, sector: sector && sector.name ? sector : null });
       current = { symbol, name: d.name || name || symbol, currency: d.currency || 'SEK', fx, a, d, idx, sector: sectors[symbol] || '' };
       const w = store.get('watch', []); const wi = w.find(x => x.symbol === symbol);
       if (wi) { wi.light = a.verdict.light; wi.risk = a.risk.score; wi.at = today(); store.set('watch', w); }
@@ -125,7 +125,7 @@
     const segCol = i => i < 3 ? css('--up') : i < 6 ? css('--amb') : css('--dn');
     const partLab = { volatilitet: 'Volatilitet', drawdown: 'Största fall', beta: 'Beta', likviditet: 'Likviditet' };
 
-    const PLAIN = { rsPull: 'Har fallit mindre än börsen under rekylen', report: 'Ingen rapport de närmaste två veckorna', trend: 'Går uppåt sedan länge', liq: 'Tillräckligt många handlar aktien', pull: 'Har tagit en paus, inte för dyr just nu', rsi: 'Inte överhettad', turn: 'Har vänt upp igen', rr: 'Har plats att stiga minst dubbelt så mycket som risken', risk: 'Inte för riskabel', market: 'Börsen i stort mår bra', rs: 'Starkare än börsen senaste 3 månaderna' };
+    const PLAIN = { sector: 'Branschen går åt rätt håll', rsPull: 'Har fallit mindre än börsen under rekylen', report: 'Ingen rapport de närmaste två veckorna', trend: 'Går uppåt sedan länge', liq: 'Tillräckligt många handlar aktien', pull: 'Har tagit en paus, inte för dyr just nu', rsi: 'Inte överhettad', turn: 'Har vänt upp igen', rr: 'Har plats att stiga minst dubbelt så mycket som risken', risk: 'Inte för riskabel', market: 'Börsen i stort mår bra', rs: 'Starkare än börsen senaste 3 månaderna' };
     const okN = a.checks.filter(c => c.ok).length, missing = a.checks.filter(c => !c.ok).map(c => (PLAIN[c.id] || c.text).toLowerCase());
     const L = a.verdict.light, stampTxt = { gron: 'Köpläge', gul: 'Bevaka', rod: 'Avstå' }[L] || 'Bevaka';
     const gain = a.position.shares * (a.target - a.price) * (current.fx || 1);
@@ -362,9 +362,9 @@
     if (heroSym === pick.sym && el.dataset.ok) return;
     heroSym = pick.sym;
     try {
-      const [d, idx, events] = await Promise.all([chart(pick.sym), indexSeries(), isDemo() ? Promise.resolve({}) : api('/events?symbol=' + encodeURIComponent(pick.sym)).catch(() => ({}))]);
+      const [d, idx, events, sector] = await Promise.all([chart(pick.sym), indexSeries(), isDemo() ? Promise.resolve({}) : api('/events?symbol=' + encodeURIComponent(pick.sym)).catch(() => ({})), isDemo() ? Promise.resolve(null) : api('/sector?symbol=' + encodeURIComponent(pick.sym)).catch(() => null)]);
       const fx = await fxRate(d.currency);
-      const a = Analys.analyze(d, idx, { cash: settings.cash, riskPct: settings.riskPct, fx, events });
+      const a = Analys.analyze(d, idx, { cash: settings.cash, riskPct: settings.riskPct, fx, events, sector: sector && sector.name ? sector : null });
       const okN = a.checks.filter(c => c.ok).length, buy = a.verdict.light === 'gron';
       const c = d.c.filter(x => x != null).slice(-60), lo = Math.min(...c, a.stop), hi = Math.max(...c, a.target), Y = v => 64 - (v - lo) / ((hi - lo) || 1) * 60, X = i => i / (c.length - 1) * 300;
       el.innerHTML = `<div class="k">${buy ? 'Dagens chans' : 'Närmast ett köpläge'}</div>
@@ -393,9 +393,9 @@
   $('scanNow').addEventListener('click', async () => {
     if (!canSync()) { $('cCount').textContent = 'Spara synk-nyckeln under Inställningar först.'; return; }
     const b = $('scanNow'); b.disabled = true;
-    const total = (lastMarket && lastMarket.universeCount) || 218, rounds = Math.ceil(total / 45);
+    const total = (lastMarket && lastMarket.universeCount) || 218, rounds = Math.ceil(total / 36);
     try {
-      for (let i = 0; i < rounds; i++) { b.textContent = `Skannar ${Math.min(total, i * 45)} av ${total} …`; await priv('POST', '/run?mode=screen'); }
+      for (let i = 0; i < rounds; i++) { b.textContent = `Skannar ${Math.min(total, i * 36)} av ${total} …`; await priv('POST', '/run?mode=screen'); }
       b.textContent = 'Klart'; idagAt = 0; heroSym = null; $('hero').dataset.ok = ''; await renderIdag(true);
     } catch (e) { b.textContent = 'Misslyckades'; }
     setTimeout(() => { b.disabled = false; b.textContent = 'Skanna alla nu'; }, 2500);

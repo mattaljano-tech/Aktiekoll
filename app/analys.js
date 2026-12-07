@@ -175,6 +175,7 @@
       { id: 'market', ok: marketUp !== false, text: 'Börsen i upptrend: index över stigande MA50, eller över stigande MA200 utan fritt fall', val: idxTxt },
       { id: 'rs', ok: rs3m == null || rs3m > 0, text: 'Starkare än börsen senaste 3 månaderna', val: rs3m == null ? 'Ingen indexdata' : `${rs3m >= 0 ? '+' : ''}${(rs3m * 100).toFixed(1).replace('.', ',')} % jämfört med OMXS30` },
       { id: 'rsPull', ok: pullRel == null || pullRel >= -0.03, text: 'Har fallit mindre än börsen under rekylen', val: pullTxt },
+      { id: 'sector', ok: !opts.sector || opts.sector.n < 3 || opts.sector.breadth >= 0.5, text: 'Branschen går åt rätt håll: minst hälften av branschens aktier över MA50', val: !opts.sector || opts.sector.n < 3 ? 'Bransch okänd eller för få bolag' : `${opts.sector.name}: ${Math.round(opts.sector.breadth * opts.sector.n)} av ${opts.sector.n} över MA50, ${opts.sector.mom >= 0 ? '+' : ''}${(opts.sector.mom * 100).toFixed(1).replace('.', ',')} % senaste månaden` },
       { id: 'report', ok: !reportSoon, text: 'Ingen rapport de närmaste två veckorna', val: dRep == null ? 'Rapportdatum okänt, kontrollera hos Avanza' : dRep < 0 ? 'Rapport nyss' : `Rapport om ${dRep} dagar (${new Date(ev.earnings).toLocaleDateString('sv-SE')})` }
     ];
     const mustOk = checks.filter(x => x.must).every(x => x.ok);
@@ -258,9 +259,10 @@
     if (!ck('trend')) score -= 3;
     if (!ck('liq')) score -= 3;
     if (a.risk.score >= 8) score -= 2;
-    const LBL = { trend: 'upptrend (över stigande MA200)', liq: 'likviditet', pull: 'läge nära MA50', rsi: 'RSI 35–65', turn: 'vändning uppåt', rr: 'minst 2R till motstånd', risk: 'riskbetyg högst 7', market: 'börsen i upptrend', rs: 'starkare än börsen' };
+    const LBL = { sector: 'branschen i upptrend', rsPull: 'föll mindre än börsen i rekylen', report: 'ingen rapport inom två veckor', trend: 'upptrend (över stigande MA200)', liq: 'likviditet', pull: 'läge nära MA50', rsi: 'RSI 35–65', turn: 'vändning uppåt', rr: 'minst 2R till motstånd', risk: 'riskbetyg högst 7', market: 'börsen i upptrend', rs: 'starkare än börsen' };
     const missing = a.checks.filter(x => !x.ok).map(x => LBL[x.id] || x.text);
-    return { score, reasons, missing, light: a.verdict.light, price: a.price, chg1d: a.chg1d, volRatio, risk: a.risk.score, stop: a.stop, target: a.target, rs3m: a.rs3m };
+    const ret20 = d.c.length > 21 ? a.price / d.c[d.c.length - 22] - 1 : 0;
+    return { score, reasons, missing, aboveMa50: a.price > a.ma50, ret20, light: a.verdict.light, price: a.price, chg1d: a.chg1d, volRatio, risk: a.risk.score, stop: a.stop, target: a.target, rs3m: a.rs3m };
   }
 
   /* ---------- Backtest: hur hade reglerna gått på den här aktien? ----------
