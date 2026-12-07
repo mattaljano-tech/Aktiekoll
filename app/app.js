@@ -293,6 +293,7 @@
     return { buys: cands.filter(c => c.light === 'gron'), indices, summary: 'Demoläge: påhittade siffror. Koppla Workern under Inställningar för riktig marknadsdata och nyheter.', candidates: cands, up: [...cands].sort((a, b) => b.chg1d - a.chg1d).slice(0, 3), down: [...cands].sort((a, b) => a.chg1d - b.chg1d).slice(0, 3), screenedCount: cands.length };
   }
   let idagAt = 0, cFilter = 'alla', lastMarket = null;
+  const maxPrice = () => settings.cash < 5000 ? settings.cash : settings.cash * 0.15;
   $('cFilter').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; cFilter = b.dataset.f; $('cFilter').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); if (lastMarket) { idagAt = Date.now(); renderIdagFrom(lastMarket); } });
   async function renderIdag(force) {
     if (!force && Date.now() - idagAt < 5 * 60e3 && $('mIx').innerHTML) return;
@@ -306,20 +307,31 @@
   }
   function renderIdagFrom(m) {
     const sents = (m.summary || '').split(/(?<=\.)\s+/).filter(Boolean);
-    $('mSum').textContent = sents.length ? sents[sents.length - 1] : '';
-    $('mSumFull').textContent = sents.slice(0, -1).join(' ');
-    $('mMore').hidden = sents.length < 2;
+    const tail = sents.length > 2 && /Minst en|Båda/.test(sents[sents.length - 2]) ? 2 : 1;
+    $('mSum').textContent = sents.slice(-tail).join(' ');
+    $('mSumFull').textContent = sents.slice(0, -tail).join(' ');
+    $('mMore').hidden = sents.length <= tail;
     $('mIx').innerHTML = m.indices.filter(x => !x.error).map(x => `<div class="ix" title="${esc(x.name)}: ${nf(x.price, x.price < 50 ? 2 : 0)}"><span>${esc(x.name.replace(/ \(.*\)$/, ''))}</span><b class="num ${x.chg1d >= 0 ? 'up' : 'dn'}">${x.chg1d >= 0 ? '+' : ''}${nf(x.chg1d * 100, 1)} %</b>${spark(x.spark, (x.spark || [])[x.spark.length - 1] >= (x.spark || [])[0])}</div>`).join('');
-    $('mUpd').textContent = isDemo() ? '' : `Kurser fördröjda cirka 15 min. Screenern har skannat ${m.screenedCount} aktier${m.screenUpdatedAt ? ', senast ' + ago(Date.parse(m.screenUpdatedAt)) : ''}.`;
+    $('mUpd').textContent = isDemo() ? '' : `Kurser fördröjda cirka 15 min.`;
+    $('cCount').textContent = isDemo() ? '' : `Skannat ${(m.all || []).length || m.screenedCount} av ${m.universeCount || '–'} aktier${m.screenUpdatedAt ? ', senast ' + ago(Date.parse(m.screenUpdatedAt)) : ''}. ${(m.buys || []).length} i köpläge just nu.`;
     lastMarket = m;
     const f = cFilter;
-    let cands = f === 'kop' ? (m.buys || m.candidates.filter(c => c.light === 'gron')) : (m.candidates || []);
-    if (f === 'kassa') cands = [...(m.buys || []), ...(m.candidates || [])].filter((c, i, arr) => arr.findIndex(x => x.sym === c.sym) === i && c.price <= settings.cash);
+    let cands = f === 'kop' ? (m.buys || m.candidates.filter(c => c.light === 'gron')) : f === 'allt' ? (m.all || m.candidates || []) : (m.candidates || []);
+    const maxP = maxPrice(), before = cands.length;
+    cands = cands.filter(c => c.price <= maxP);
+    $('cLimit').textContent = `Visar aktier som kostar högst ${kr(maxP)} styck, så att de ryms i din kassa på ${kr(settings.cash)}${settings.cash < 5000 ? '' : ' (15 % per aktie)'}.${before > cands.length ? ` ${before - cands.length} dyrare dolda.` : ''} Ändra kassan under Inställningar.`;
     $('mCand').innerHTML = cands.length ? cands.map(c => `<li><button data-s="${esc(c.sym)}" data-n="${esc(c.name)}"><span><b>${esc(c.name)}</b><br><span class="small mut num">${nf(c.price)} · <span class="${c.chg1d >= 0 ? 'up' : 'dn'}">${c.chg1d >= 0 ? '+' : ''}${nf(c.chg1d * 100, 1)} %</span> · risk ${esc(c.risk)}/10</span></span><span class="score">${esc(c.score)}<span class="small mut"> p</span></span><span class="chips"><span class="badge ${c.light === 'gron' ? 'gron' : c.light === 'rod' ? 'rod' : 'gul'}">${c.light === 'gron' ? 'Köpläge' : c.light === 'rod' ? 'Avstå' : 'Bevaka'}</span>${c.reasons.map(r => `<span class="chip">${esc(r)}</span>`).join('')}</span>${c.light !== 'gron' && c.missing && c.missing.length ? `<span class="small mut" style="grid-column:1/-1">Saknas för köpläge: ${esc(c.missing.join(', '))}</span>` : c.light === 'gron' ? '<span class="small up" style="grid-column:1/-1">Alla villkor uppfyllda. Öppna analysen och kontrollera fundamentan.</span>' : ''}</button></li>`).join('')
-      : `<li class="mut small">${f === 'kop' ? 'Inga aktier har grönt köpläge just nu. Det är normalt: reglerna är strikta, och då är det rätt att vänta.' : f === 'kassa' ? `Inga förslag med en aktiekurs under ${kr(settings.cash)}.` : isDemo() ? '' : 'Inget sticker ut just nu, eller så har screenern inte hunnit skanna än. Den går igenom 20 aktier var 15:e minut under börsdagen.'}</li>`;
+      : `<li class="mut small">${f === 'kop' ? 'Inga aktier i din prisklass har grönt köpläge just nu. Det är normalt: reglerna är strikta, och då är det rätt att vänta.' : isDemo() ? '' : 'Inget sticker ut just nu, eller så har screenern inte hunnit skanna än. Den går igenom 20 aktier var 15:e minut under börsdagen.'}</li>`;
     const mv = arr => (arr || []).map(x => `<li><button data-s="${esc(x.sym)}" data-n="${esc(x.name)}">${esc(x.name)}</button><span class="num ${x.chg1d >= 0 ? 'up' : 'dn'}">${x.chg1d >= 0 ? '+' : ''}${nf(x.chg1d * 100, 1)} %</span></li>`).join('') || '<li class="mut">–</li>';
     $('mUp').innerHTML = mv(m.up); $('mDn').innerHTML = mv(m.down);
   }
+  $('scanNow').addEventListener('click', async () => {
+    if (!canSync()) { $('cCount').textContent = 'Spara synk-nyckeln under Inställningar först.'; return; }
+    const b = $('scanNow'); b.disabled = true; b.textContent = 'Skannar …';
+    try { const r = await priv('POST', '/run?mode=screen'); b.textContent = `Skannade ${r.screened} st`; idagAt = 0; await renderIdag(true); }
+    catch (e) { b.textContent = 'Misslyckades'; }
+    setTimeout(() => { b.disabled = false; b.textContent = 'Skanna nu'; }, 2500);
+  });
   ['mCand', 'mUp', 'mDn'].forEach(id => $(id).addEventListener('click', e => { const b = e.target.closest('button[data-s]'); if (b) { $('q').value = b.dataset.n; analyse(b.dataset.s, b.dataset.n); } }));
 
   /* ---------- Bevakning ---------- */

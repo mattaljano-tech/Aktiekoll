@@ -95,7 +95,7 @@ export default {
         }
         if (url.pathname === '/run' && request.method === 'POST') {
           const mode = ['evening', 'screen', 'morning'].includes(url.searchParams.get('mode')) ? url.searchParams.get('mode') : 'intraday';
-          const res = mode === 'evening' ? await evening(env, true) : mode === 'screen' ? await screenBatch(env, null, true) : mode === 'morning' ? await morning(env, true) : await intraday(env, true);
+          const res = mode === 'evening' ? await evening(env, true) : mode === 'screen' ? await screenBatch(env, null, true, 45) : mode === 'morning' ? await morning(env, true) : await intraday(env, true);
           return json({ ok: true, mode, ...res });
         }
         return json({ error: 'Okänd metod' }, 405);
@@ -148,7 +148,7 @@ export default {
 /* ---------- Yahoo ---------- */
 async function yahoo(u) {
   const r = await fetch(u, { headers: { 'User-Agent': UA, 'Accept': 'application/json' } });
-  if (!r.ok) { const e = new Error('Yahoo svarade ' + r.status); e.status = 502; throw e; }
+  if (!r.ok) { const e = new Error('Yahoo svarade ' + r.status); e.status = r.status === 404 ? 404 : 502; throw e; }
   return r.json();
 }
 async function chart(symbol, range = '3y') {
@@ -259,38 +259,46 @@ async function intraday(env, force) {
     } catch (e) { /* hoppa över en aktie som inte gick att hämta */ }
   }
   if (trades.length) await env.DB.put('flags', JSON.stringify(flags));
-  const sc = await screenBatch(env, state, false);
+  const sc = await screenBatch(env, state, false, Math.max(10, 44 - Math.min(trades.length, 15) * 2));
   return { checked: trades.length, sent: sent + (sc.sent || 0), screened: sc.screened };
 }
 
 /* ---------- Screener: skannar universumet i omgångar om 20 aktier ---------- */
 const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Stockholm' });
-async function screenBatch(env, state, force) {
+async function screenBatch(env, state, force, size = 40) {
   state = state || await env.DB.get('state', 'json');
   const now = stockholmNow();
   const dayFraction = now.open ? Math.min(1, Math.max(0.1, (now.mins - 9 * 60) / 510)) : 1;
   const cursor = (await env.DB.get('screenCursor', 'json')) || 0;
   const scr = (await env.DB.get('screen', 'json')) || { items: {} };
   const daily = await getDaily(env);
+  const maxP = maxPrice(state);
   let idx = null; try { idx = await chart(INDEX, '3y'); } catch (e) { }
-  const batch = [];
-  for (let k = 0; k < 20 && k < UNIVERSE.length; k++) batch.push(UNIVERSE[(cursor + k) % UNIVERSE.length]);
+  const bad = (await env.DB.get('badSymbols', 'json')) || {};
+  const batch = []; let k = 0, step = 0;
+  // Hoppa över symboler som saknades hos Yahoo senaste veckan
+  while (batch.length < size && step < UNIVERSE.length) {
+    const sym = UNIVERSE[(cursor + step) % UNIVERSE.length]; step++;
+    if (bad[sym] && Date.now() - bad[sym] < 7 * 86400e3) continue;
+    batch.push(sym);
+  }
   let sent = 0;
   for (const sym of batch) {
     try {
       const d = await chart(sym, '3y');
       const r = A.screen(d, idx, { dayFraction, cash: 50000, riskPct: 1 });
       scr.items[sym] = { ...r, name: d.name || sym, at: new Date().toISOString() };
-      if (r.score >= 6 && !daily.alerted.includes(sym) && daily.alerted.length < 3 && (state && state.appUrl !== undefined || force)) {
+      if (r.score >= 6 && r.price <= maxP && !daily.alerted.includes(sym) && daily.alerted.length < 3 && (state && state.appUrl !== undefined || force)) {
         daily.alerted.push(sym);
         await notify(env, { title: `Kolla in: ${d.name || sym}`, msg: `${r.reasons.join('. ')}. Kurs ${f2(r.price)} (${pct(r.chg1d)} idag), riskbetyg ${r.risk}/10. Öppna analysen innan du gör något.`, prio: 3, tags: ['mag'], click: clickUrl(state, sym) });
         sent++;
       }
-    } catch (e) { /* symbolen saknas eller Yahoo svarade inte */ }
+    } catch (e) { if (e.status === 404) bad[sym] = Date.now(); }
   }
+  await env.DB.put('badSymbols', JSON.stringify(bad));
   scr.updatedAt = new Date().toISOString();
   await env.DB.put('screen', JSON.stringify(scr));
-  await env.DB.put('screenCursor', JSON.stringify((cursor + batch.length) % UNIVERSE.length));
+  await env.DB.put('screenCursor', JSON.stringify((cursor + step) % UNIVERSE.length));
   await env.DB.put('daily', JSON.stringify(daily));
   return { screened: batch.length, sent };
 }
@@ -298,9 +306,14 @@ async function getDaily(env) {
   const d = (await env.DB.get('daily', 'json')) || {};
   return d.date === today() ? d : { date: today(), alerted: [], morning: false };
 }
-function topCandidates(scr, n = 5) {
+/* Högsta aktiekurs som ryms i kassan: hela kassan om den är under 5 000 kr, annars 15 % */
+function maxPrice(state) {
+  const cash = (state && state.settings && +state.settings.cash) || 50000;
+  return cash < 5000 ? cash : cash * 0.15;
+}
+function topCandidates(scr, n = 5, maxP = Infinity) {
   return Object.entries((scr && scr.items) || {}).map(([sym, x]) => ({ sym, ...x }))
-    .filter(x => x.score >= 4 && Date.now() - Date.parse(x.at) < 4 * 86400e3)
+    .filter(x => x.price <= maxP && x.score >= 3 && x.light !== 'rod' && Date.now() - Date.parse(x.at) < 4 * 86400e3)
     .sort((a, b) => b.score - a.score || (b.rs3m || 0) - (a.rs3m || 0)).slice(0, n);
 }
 const f2 = x => Number(x).toLocaleString('sv-SE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -321,7 +334,9 @@ async function market(env) {
   const movers = [...items].sort((a, b) => b.chg1d - a.chg1d);
   return {
     indices, summary: summarize(indices),
-    candidates: topCandidates(scr, 12), up: movers.slice(0, 5), down: movers.slice(-5).reverse(),
+    candidates: topCandidates(scr, 20),
+    all: items.filter(x => UNIVERSE.includes(x.sym)).sort((a, b) => (b.light === 'gron') - (a.light === 'gron') || b.score - a.score).map(x => ({ sym: x.sym, name: x.name, price: x.price, chg1d: x.chg1d, light: x.light, score: x.score, risk: x.risk, reasons: x.reasons, missing: x.missing })),
+    universeCount: UNIVERSE.length, up: movers.slice(0, 5), down: movers.slice(-5).reverse(),
     buys: items.filter(x => x.light === 'gron').sort((a, b) => b.score - a.score),
     screenedCount: items.length, screenUpdatedAt: scr && scr.updatedAt
   };
@@ -367,7 +382,8 @@ async function morning(env, force) {
   if (daily.morning && !force) return { skipped: 'Redan skickat idag' };
   const state = await env.DB.get('state', 'json');
   const m = await market(env);
-  const top = m.candidates.slice(0, 3);
+  const maxP = maxPrice(state);
+  const top = m.candidates.filter(x => x.price <= maxP).slice(0, 3);
   const lines = [m.summary];
   if (top.length) lines.push('', 'Kolla in idag:', ...top.map(x => `• ${x.name}: ${x.reasons.join(', ')}`));
   const open = openTrades(state);
@@ -424,7 +440,7 @@ async function evening(env, force) {
     }
     if (lines.length) { await notify(env, { title: `Dagens läge: ${open.length} öppna affärer`, msg: lines.join('\n'), prio: 2, tags: ['clipboard'], click: state.appUrl }); sent++; }
   }
-  const top = topCandidates(await env.DB.get('screen', 'json'), 3);
+  const top = topCandidates(await env.DB.get('screen', 'json'), 3, maxPrice(state));
   if (top.length) { await notify(env, { title: 'Att titta på inför imorgon', msg: top.map(x => `• ${x.name} (${f2(x.price)}): ${x.reasons.join(', ')}`).join('\n'), prio: 2, tags: ['mag'], click: state.appUrl ? state.appUrl + '#idag' : undefined }); sent++; }
   return { scanned: symbols.length, greens: greens.length, warnings: warnings.length, sent };
 }
