@@ -143,6 +143,7 @@
       <div class="verdict ${L}">
         <div class="vt"><h2>${L === 'gron' ? 'Köpläge' : L === 'gul' ? 'Inte riktigt än' : 'Avstå'}</h2><span class="stamp ${L}">${okN} av ${a.checks.length} villkor</span></div>
         <div class="say">${say}</div>
+        <div id="newsWarn" class="say" hidden></div>
         <div class="actions"><button id="watchBtn">${inWatch ? 'Sluta bevaka' : 'Bevaka'}</button><button class="pri" id="journalBtn">Jag har köpt</button></div>
       </div>
 
@@ -199,7 +200,16 @@
     $('pfImpact').innerHTML = portfolioHtml(Analys.portfolio(store.get('journal', []), settings.cash, { name: name + ' (nytt köp)', entry: a.price, stop: a.stop, shares: a.position.shares, fx: current.fx, sector: current.sector }), true);
     if (!isDemo()) {
       const q = name.replace(/\(publ\)|\b(AB|ASA|Oyj|plc|Ltd|Inc\.?|Corporation|Corp\.?|ser\. [A-C]|Series [A-C])\b/gi, '').replace(/\s+/g, ' ').trim();
-      api('/news?q=' + encodeURIComponent(q + ' aktie')).then(list => { if (current && current.symbol === symbol) $('coNews').innerHTML = newsHtml(list, 'Inga nyheter senaste veckan.'); }).catch(() => { $('coNews').innerHTML = '<li class="mut">Kunde inte hämta nyheter.</li>'; });
+      api('/news?q=' + encodeURIComponent(q + ' aktie')).then(list => {
+        if (!current || current.symbol !== symbol) return;
+        $('coNews').innerHTML = newsHtml(list, 'Inga nyheter senaste veckan.');
+        const imp = list.filter(x => x.rule && x.rule !== 'nyhet' && (!x.time || Date.now() - x.time < 3 * 86400e3));
+        const warn = imp.find(x => x.dir < 0) || imp.find(x => ['bud', 'rapport', 'vd'].includes(x.rule)) || imp.find(x => x.dir > 0);
+        if (warn) {
+          const w = $('newsWarn'); w.hidden = false;
+          w.innerHTML = `<span class="lvl ${warn.dir < 0 ? 'l3' : warn.dir > 0 ? 'lpos' : 'l2'}">${warn.dir < 0 ? 'Obs, negativ nyhet' : warn.dir > 0 ? 'Positiv nyhet' : 'Obs, viktig nyhet'}</span> <a href="${esc(warn.link)}" target="_blank" rel="noopener" style="color:inherit;font-weight:700">${esc(warn.title)}</a><br><span class="small">${esc(warn.why)}${warn.dir < 0 ? ' Vänta med att köpa tills du har läst nyheten.' : ''}</span>`;
+        }
+      }).catch(() => { $('coNews').innerHTML = '<li class="mut">Kunde inte hämta nyheter.</li>'; });
     }
     const fundUpd = () => { const n = store.get('fund_' + symbol, []).length; $('fundSum').textContent = `${n} av ${FUND.length}`; $('fundMsg').innerHTML = n === FUND.length ? '<span style="color:var(--up)">Fundamentan är kontrollerad.</span>' : `<span style="color:var(--amb)">${FUND.length - n} punkter kvar att kontrollera innan köp.</span>`; };
     fundUpd();
@@ -290,7 +300,7 @@
   /* ---------- Idag ---------- */
   const ago = t => { const m = Math.round((Date.now() - t) / 60000); return m < 60 ? `${Math.max(1, m)} min sedan` : m < 1440 ? `${Math.round(m / 60)} tim sedan` : `${Math.round(m / 1440)} d sedan`; };
   function newsHtml(list, empty) {
-    return (list && list.length) ? list.map(n => `<li><a href="${esc(n.link)}" target="_blank" rel="noopener">${esc(n.title)}</a><small>${esc(n.source)}${n.time ? ' · ' + ago(n.time) : ''}</small></li>`).join('') : `<li class="mut">${empty}</li>`;
+    return (list && list.length) ? list.map(n => `<li>${n.rule && n.rule !== 'nyhet' ? `<span class="lvl ${n.dir < 0 ? 'l3' : n.dir > 0 ? 'lpos' : 'l2'}">${n.dir < 0 ? 'Negativ' : n.dir > 0 ? 'Positiv' : 'Viktig'}</span>` : ''}<a href="${esc(n.link)}" target="_blank" rel="noopener">${esc(n.title)}</a><small>${esc(n.source)}${n.time ? ' · ' + ago(n.time) : ''}</small>${n.why && n.rule !== 'nyhet' ? `<small style="color:var(--ink);margin-top:4px">${esc(n.why)}</small>` : ''}</li>`).join('') : `<li class="mut">${empty}</li>`;
   }
   function spark(arr, up) {
     if (!arr || arr.length < 2) return '';
@@ -332,7 +342,7 @@
     cands = cands.filter(c => c.price <= maxP);
     $('cLimit').textContent = `Visar aktier som kostar högst ${kr(maxP)} styck, så att de ryms i din kassa på ${kr(settings.cash)}${settings.cash < 5000 ? '' : ' (15 % per aktie)'}.${before > cands.length ? ` ${before - cands.length} dyrare dolda.` : ''} Ändra kassan under Inställningar.`;
     const why = c => c.light === 'gron' ? 'Alla villkor uppfyllda' : c.missing && c.missing.length ? 'Saknas: ' + c.missing.slice(0, 2).join(', ') + (c.missing.length > 2 ? ` +${c.missing.length - 2}` : '') : (c.reasons[0] || '');
-    $('mCand').innerHTML = cands.length ? cands.slice(0, f === 'allt' ? 300 : 20).map(c => `<li><button data-s="${esc(c.sym)}" data-n="${esc(c.name)}"><span class="nmr">${esc(c.name.replace(/ \(publ\)| AB$|Aktiebolaget /g, ''))}</span><span class="rt num"><b style="font-weight:700">${nf(c.price)}</b></span><span class="chips"><span class="badge ${c.light === 'gron' ? 'gron' : c.light === 'rod' ? 'rod' : 'gul'}">${c.light === 'gron' ? 'Köpläge' : c.light === 'rod' ? 'Avstå' : 'Bevaka'}</span><span class="chip">${esc(why(c))}</span></span><span></span></button></li>`).join('')
+    $('mCand').innerHTML = cands.length ? cands.slice(0, f === 'allt' ? 300 : 20).map(c => `<li><button data-s="${esc(c.sym)}" data-n="${esc(c.name)}"><span class="nmr">${esc(c.name.replace(/ \(publ\)| AB$|Aktiebolaget /g, ''))}</span><span class="rt num"><b style="font-weight:700">${nf(c.price)}</b></span><span class="chips"><span class="badge ${c.light === 'gron' ? 'gron' : c.light === 'rod' ? 'rod' : 'gul'}">${c.light === 'gron' ? 'Köpläge' : c.light === 'rod' ? 'Avstå' : 'Bevaka'}</span><span class="chip">${esc(why(c))}</span></span>${c.news ? `<span class="small" style="grid-column:1/-1;display:flex;gap:6px;align-items:baseline"><span class="lvl ${c.news.dir < 0 ? 'l3' : c.news.dir > 0 ? 'lpos' : 'l2'}">${esc(c.news.label)}</span><span class="mut" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c.news.title)}</span></span>` : ''}</button></li>`).join('')
       : `<li class="mut small">${f === 'kop' ? 'Inga aktier i din prisklass har grönt köpläge just nu. Det är normalt: reglerna är strikta, och då är det rätt att vänta.' : isDemo() ? '' : 'Inget sticker ut just nu, eller så har screenern inte hunnit skanna än. Den går igenom 20 aktier var 15:e minut under börsdagen.'}</li>`;
     const mv = arr => (arr || []).map(x => `<li><button data-s="${esc(x.sym)}" data-n="${esc(x.name)}">${esc(x.name)}</button><span class="num ${x.chg1d >= 0 ? 'up' : 'dn'}">${x.chg1d >= 0 ? '+' : ''}${nf(x.chg1d * 100, 1)} %</span></li>`).join('') || '<li class="mut">–</li>';
     $('mUp').innerHTML = mv(m.up); $('mDn').innerHTML = mv(m.down);
@@ -344,7 +354,8 @@
   async function renderHero(m) {
     const maxP = maxPrice();
     const buys = (m.buys || []).filter(c => c.price <= maxP), cands = (m.candidates || []).filter(c => c.price <= maxP);
-    const pick = buys[0] || cands[0];
+    const ok = c => !(c.news && c.news.dir < 0);
+    const pick = buys.find(ok) || cands.find(ok) || buys[0] || cands[0];
     const el = $('hero');
     if (!pick) { el.innerHTML = `<div class="k">Dagens chans</div><div class="nm"><b>Inget läge just nu</b></div><p>Ingen aktie i din prisklass sticker ut. Det är helt normalt, och att vänta är också en del av planen. Screenern letar vidare under dagen.</p>`; return; }
     if (heroSym === pick.sym && el.dataset.ok) return;

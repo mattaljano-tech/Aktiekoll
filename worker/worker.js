@@ -26,7 +26,7 @@
 import '../app/analys.js';
 import { UNIVERSE, MARKETS, NEWS_QUERIES } from './universe.js';
 import { vapidKeys, sendPush } from './webpush.js';
-import { classify, shortName } from './newsrules.js';
+import { classify, shortName, DIR_TXT } from './newsrules.js';
 const A = globalThis.Analys;
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
@@ -334,8 +334,8 @@ function maxPrice(state) {
   const cash = (state && state.settings && +state.settings.cash) || 50000;
   return cash < 5000 ? cash : cash * 0.15;
 }
-function topCandidates(scr, n = 5, maxP = Infinity) {
-  return Object.entries((scr && scr.items) || {}).map(([sym, x]) => ({ sym, ...x }))
+function topCandidates(scr, n = 5, maxP = Infinity, items = null) {
+  return (items || Object.entries((scr && scr.items) || {}).map(([sym, x]) => ({ sym, ...x })))
     .filter(x => x.price <= maxP && x.score >= 3 && x.light !== 'rod' && Date.now() - Date.parse(x.at) < 4 * 86400e3)
     .sort((a, b) => b.score - a.score || (b.rs3m || 0) - (a.rs3m || 0)).slice(0, n);
 }
@@ -353,14 +353,20 @@ async function market(env) {
     } catch (e) { return { ...m, error: true }; }
   }));
   const scr = env.DB ? await env.DB.get('screen', 'json') : null;
-  const items = Object.entries((scr && scr.items) || {}).map(([sym, x]) => ({ sym, ...x })).filter(x => Date.now() - Date.parse(x.at) < 4 * 86400e3);
+  const bySym = env.DB ? ((await env.DB.get('newsBySym', 'json')) || {}) : {};
+  const items = Object.entries((scr && scr.items) || {}).map(([sym, x]) => {
+    const nw = (bySym[sym] || [])[0];
+    if (!nw) return { sym, ...x };
+    // Nyheter påverkar ordningen: positiva lyfts, negativa sänks och markeras
+    return { sym, ...x, news: { title: nw.title, link: nw.link, dir: nw.dir, rule: nw.rule, why: nw.why, label: DIR_TXT[String(nw.dir)] }, score: x.score + (nw.dir > 0 ? 1 : nw.dir < 0 ? -3 : 0) };
+  }).filter(x => Date.now() - Date.parse(x.at) < 4 * 86400e3);
   const movers = [...items].sort((a, b) => b.chg1d - a.chg1d);
   return {
     indices, summary: summarize(indices),
-    candidates: topCandidates(scr, 20),
-    all: items.filter(x => UNIVERSE.includes(x.sym)).sort((a, b) => (b.light === 'gron') - (a.light === 'gron') || b.score - a.score).map(x => ({ sym: x.sym, name: x.name, price: x.price, chg1d: x.chg1d, light: x.light, score: x.score, risk: x.risk, reasons: x.reasons, missing: x.missing })),
+    candidates: topCandidates(scr, 20, Infinity, items),
+    all: items.filter(x => UNIVERSE.includes(x.sym)).sort((a, b) => (b.light === 'gron') - (a.light === 'gron') || b.score - a.score).map(x => ({ sym: x.sym, name: x.name, price: x.price, chg1d: x.chg1d, light: x.light, score: x.score, risk: x.risk, reasons: x.reasons, missing: x.missing, news: x.news })),
     universeCount: UNIVERSE.length, up: movers.slice(0, 5), down: movers.slice(-5).reverse(),
-    buys: items.filter(x => x.light === 'gron').sort((a, b) => b.score - a.score),
+    buys: items.filter(x => x.light === 'gron').sort((a, b) => ((a.news && a.news.dir < 0) - (b.news && b.news.dir < 0)) || b.score - a.score),
     screenedCount: items.length, screenUpdatedAt: scr && scr.updatedAt
   };
 }
@@ -416,8 +422,15 @@ function mergeNews(lists, n) {
   return out.slice(0, n);
 }
 async function news(q, n = 8) {
-  const [g, y] = await Promise.all([googleNews(q, n), yahooNews(q.replace(/ aktie$/, ''), n)]);
-  return mergeNews([g, y], n);
+  const base = q.replace(/ aktie$/, '');
+  const [g, y, di] = await Promise.all([googleNews(q, n), yahooNews(base, n), rssFeed('https://www.di.se/rss', 'Dagens industri', 40)]);
+  const key = shortName(base);
+  const diHits = di.filter(x => key && x.title.toLowerCase().includes(key));
+  const comps = [{ key, name: base, symbol: '', kind: 'sök' }];
+  return mergeNews([diHits, g, y], n).map(x => {
+    const c = classify(x, comps) || (key && x.title.toLowerCase().includes(key) ? null : null);
+    return c ? { ...x, level: c.level, rule: c.rule, dir: c.dir, why: c.why } : x;
+  });
 }
 async function marketNews() {
   const lists = await Promise.all([
@@ -460,6 +473,19 @@ async function scanNews(env, state, force) {
     known.add(id);
     fresh.push({ id, title: it.title, link: it.link, source: it.source, time: it.time || Date.now(), level: c.level, levelTxt: LEVEL_TXT[c.level], rule: c.rule, why: c.why, company: c.company ? c.company.name : null, symbol: c.company ? c.company.symbol : null, kind: c.company ? c.company.kind : 'marknad' });
   }
+  // Nyheter om aktierna i screenern (matchas mot rubrikerna, ingen extra hämtning)
+  const scr = (await env.DB.get('screen', 'json')) || { items: {} };
+  const uni = Object.entries(scr.items || {}).map(([sym, x]) => ({ key: shortName(x.name), name: x.name, symbol: sym, kind: 'screener' })).filter(c => c.key && c.key.length >= 4);
+  const bySym = (await env.DB.get('newsBySym', 'json')) || {};
+  for (const it of lists.flat()) {
+    if (!it || !it.title || (it.time && Date.now() - it.time > 3 * 86400e3)) continue;
+    const c = classify(it, uni);
+    if (!c || !c.company || c.rule === 'nyhet') continue;
+    const arr = bySym[c.company.symbol] = bySym[c.company.symbol] || [];
+    if (!arr.some(x => x.title === it.title)) arr.unshift({ title: it.title, link: it.link, source: it.source, time: it.time || Date.now(), rule: c.rule, dir: c.dir, level: c.level, why: c.why });
+  }
+  for (const k of Object.keys(bySym)) { bySym[k] = bySym[k].filter(x => Date.now() - x.time < 3 * 86400e3).slice(0, 3); if (!bySym[k].length) delete bySym[k]; }
+  await env.DB.put('newsBySym', JSON.stringify(bySym));
   const all = [...fresh, ...old].filter(x => Date.now() - x.time < 5 * 86400e3).sort((a, b) => b.level - a.level || b.time - a.time).slice(0, 40);
   await env.DB.put('newsAlerts', JSON.stringify(all));
   await env.DB.put('newsAt', JSON.stringify(Date.now()));
