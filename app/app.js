@@ -310,7 +310,7 @@
     if (!force && Date.now() - idagAt < 5 * 60e3 && $('mIx').innerHTML) return;
     idagAt = Date.now();
     let m;
-    try { m = isDemo() ? demoMarket() : await api('/market'); }
+    try { m = isDemo() ? demoMarket() : await api('/market' + (force ? '?t=' + Date.now() : '')); }
     catch (e) { $('mSum').innerHTML = `<span class="dn">Kunde inte hämta marknaden: ${esc(e.message)}</span>`; return; }
     renderIdagFrom(m);
     if (isDemo()) $('mNews').innerHTML = '<li class="mut">Nyheter visas när Workern är kopplad.</li>';
@@ -380,10 +380,13 @@
   function renderKpi() { const h = kpiHtml(); if ($('kpiCard')) $('kpiCard').innerHTML = h; if ($('kpiCard2')) $('kpiCard2').innerHTML = h; }
   $('scanNow').addEventListener('click', async () => {
     if (!canSync()) { $('cCount').textContent = 'Spara synk-nyckeln under Inställningar först.'; return; }
-    const b = $('scanNow'); b.disabled = true; b.textContent = 'Skannar …';
-    try { const r = await priv('POST', '/run?mode=screen'); b.textContent = `Skannade ${r.screened} st`; idagAt = 0; await renderIdag(true); }
-    catch (e) { b.textContent = 'Misslyckades'; }
-    setTimeout(() => { b.disabled = false; b.textContent = 'Skanna nu'; }, 2500);
+    const b = $('scanNow'); b.disabled = true;
+    const total = (lastMarket && lastMarket.universeCount) || 218, rounds = Math.ceil(total / 45);
+    try {
+      for (let i = 0; i < rounds; i++) { b.textContent = `Skannar ${Math.min(total, i * 45)} av ${total} …`; await priv('POST', '/run?mode=screen'); }
+      b.textContent = 'Klart'; idagAt = 0; heroSym = null; $('hero').dataset.ok = ''; await renderIdag(true);
+    } catch (e) { b.textContent = 'Misslyckades'; }
+    setTimeout(() => { b.disabled = false; b.textContent = 'Skanna alla nu'; }, 2500);
   });
   ['mCand', 'mUp', 'mDn'].forEach(id => $(id).addEventListener('click', e => { const b = e.target.closest('button[data-s]'); if (b) { $('q').value = b.dataset.n; analyse(b.dataset.s, b.dataset.n); } }));
 

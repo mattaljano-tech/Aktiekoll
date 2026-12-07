@@ -11,9 +11,10 @@
   "assets": { "directory": "./app" },
 
   // Schemalagda körningar (UTC). Workern kollar själv svensk tid.
-  //  - var 15:e minut vardagar: öppna affärer, screener och morgonbrev
+  //  - var 15:e minut: öppna affärer och screener under börstid, morgonbrev,
+  //    och utanför börstid en hel skanning av alla aktier (sedan vilar den)
   //  - 16:40 UTC vardagar (17:40 vintertid / 18:40 sommartid): kvällsscan och dagens läge
-  "triggers": { "crons": ["*/15 6-16 * * 1-5", "40 16 * * 1-5"] },
+  "triggers": { "crons": ["*/15 * * * *", "40 16 * * 1-5"] },
 
   // Lagring för journal, bevakning, screener och skickade notiser
   "kv_namespaces": [{ "binding": "DB", "id": "abfed51b7a6d4f38b12be48a8fbc1224" }],

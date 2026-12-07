@@ -46,7 +46,7 @@ export default {
     };
     if (request.method === 'OPTIONS') return new Response(null, { headers: cors });
     const json = (data, status = 200, cacheable = false) => new Response(JSON.stringify(data), {
-      status, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': cacheable ? `public, max-age=${CACHE_SECONDS}` : 'no-store' }
+      status, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': cacheable ? `public, max-age=${cacheable === true ? CACHE_SECONDS : cacheable}` : 'no-store' }
     });
 
     try {
@@ -123,10 +123,12 @@ export default {
         const range = ['5d', '1mo', '3mo', '6mo', '1y', '2y', '3y', '5y'].includes(url.searchParams.get('range')) ? url.searchParams.get('range') : '3y';
         res = json(await chart(symbol, range), 200, true);
       } else if (url.pathname === '/market') {
-        res = json(await market(env), 200, true);
+        res = json(await market(env), 200, 120); // screenerns fynd ändras ofta, cacha bara 2 min
       } else if (url.pathname === '/news') {
         const q = (url.searchParams.get('q') || '').trim().slice(0, 80);
-        res = json(q ? await news(q, 8) : await marketNews(), 200, true);
+        const list = q ? await news(q, 8) : await marketNews();
+        if (url.searchParams.get('debug')) return json({ count: list.length, sources: NEWS_LOG, first: list.slice(0, 3) });
+        res = json(list, 200, list.length > 0);
       } else {
         return json({ ok: true, endpoints: ['/search?q=', '/chart?symbol=', '/market', '/news?q=', '/sync', '/test', '/run'] });
       }
@@ -240,7 +242,10 @@ async function intraday(env, force) {
   if (!force && !now.open) {
     // Morgonbrevet går ut mellan 08:15 och 09:00 på vardagar
     if (!['Sat', 'Sun'].includes(now.weekday) && now.mins >= 8 * 60 + 15 && now.mins < 9 * 60) return morning(env, false);
-    return { skipped: 'Börsen är stängd' };
+    // Utanför börstid: gör klart en hel skanning av alla aktier om den senaste är äldre än 6 timmar
+    const sweep = (await env.DB.get('sweep', 'json')) || {};
+    if (!sweep.lastFull || Date.now() - sweep.lastFull > 6 * 3600e3) return screenBatch(env, null, false, 45);
+    return { skipped: 'Börsen är stängd och skanningen är klar' };
   }
   const state = await env.DB.get('state', 'json');
   const trades = openTrades(state);
@@ -299,6 +304,7 @@ async function screenBatch(env, state, force, size = 40) {
   scr.updatedAt = new Date().toISOString();
   await env.DB.put('screen', JSON.stringify(scr));
   await env.DB.put('screenCursor', JSON.stringify((cursor + step) % UNIVERSE.length));
+  if (cursor + step >= UNIVERSE.length) await env.DB.put('sweep', JSON.stringify({ lastFull: Date.now() }));
   await env.DB.put('daily', JSON.stringify(daily));
   return { screened: batch.length, sent };
 }
@@ -356,24 +362,53 @@ function summarize(ix) {
   return parts.join(' ');
 }
 
-/* ---------- Nyheter från Google Nyheter (RSS) ---------- */
-async function news(q, n = 8) {
-  const r = await fetch(`https://news.google.com/rss/search?q=${encodeURIComponent(q)}+when:7d&hl=sv&gl=SE&ceid=SE:sv`, { headers: { 'User-Agent': UA } });
-  if (!r.ok) return [];
-  const xml = await r.text();
-  const dec = s => s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").trim();
+/* ---------- Nyheter: Google Nyheter, Dagens industri och Yahoo Finance ----------
+   Google blockerar ibland anrop från Cloudflare, så flera källor används och slås ihop. */
+const NEWS_LOG = {};
+function parseRss(xml, n, fallbackSource) {
+  const dec = s => s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&#x27;/g, "'").trim();
   const tag = (it, t) => { const m = it.match(new RegExp(`<${t}[^>]*>([\\s\\S]*?)</${t}>`)); return m ? dec(m[1]) : ''; };
-  return [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, n).map(m => {
-    const it = m[1], source = tag(it, 'source'); let title = tag(it, 'title');
+  return [...xml.matchAll(/<item[\s>]([\s\S]*?)<\/item>/g)].slice(0, n).map(m => {
+    const it = m[1], source = tag(it, 'source') || fallbackSource; let title = tag(it, 'title');
     if (source && title.endsWith(' - ' + source)) title = title.slice(0, -(source.length + 3));
-    return { title, link: tag(it, 'link'), source, time: Date.parse(tag(it, 'pubDate')) || null };
-  });
+    return { title, link: tag(it, 'link') || (it.match(/<link[^>]*href="([^"]+)"/) || [])[1] || '', source, time: Date.parse(tag(it, 'pubDate')) || null };
+  }).filter(x => x.title && x.link);
+}
+async function getText(url, label) {
+  try {
+    const r = await fetch(url, { headers: { 'User-Agent': UA, 'Accept': 'application/rss+xml, application/xml, text/xml, */*', 'Accept-Language': 'sv-SE,sv;q=0.9', 'Cookie': 'CONSENT=YES+cb' }, redirect: 'follow' });
+    NEWS_LOG[label] = r.status;
+    return r.ok ? await r.text() : '';
+  } catch (e) { NEWS_LOG[label] = 'fel: ' + e.message; return ''; }
+}
+async function googleNews(q, n) {
+  const xml = await getText(`https://news.google.com/rss/search?q=${encodeURIComponent(q)}+when:7d&hl=sv&gl=SE&ceid=SE:sv`, 'google:' + q);
+  return parseRss(xml, n, 'Google Nyheter');
+}
+async function yahooNews(q, n) {
+  try {
+    const y = await yahoo(`https://query2.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(q)}&quotesCount=0&newsCount=${n}&lang=sv-SE&region=SE`);
+    NEWS_LOG['yahoo:' + q] = 200;
+    return (y.news || []).map(x => ({ title: x.title, link: x.link, source: x.publisher || 'Yahoo Finance', time: x.providerPublishTime ? x.providerPublishTime * 1000 : null }));
+  } catch (e) { NEWS_LOG['yahoo:' + q] = 'fel: ' + e.message; return []; }
+}
+async function rssFeed(url, label, n) { return parseRss(await getText(url, label), n, label); }
+function mergeNews(lists, n) {
+  const seen = new Set(), out = [];
+  lists.flat().filter(x => x && x.title).sort((a, b) => (b.time || 0) - (a.time || 0)).forEach(x => { const k = x.title.toLowerCase().slice(0, 60); if (!seen.has(k)) { seen.add(k); out.push(x); } });
+  return out.slice(0, n);
+}
+async function news(q, n = 8) {
+  const [g, y] = await Promise.all([googleNews(q, n), yahooNews(q.replace(/ aktie$/, ''), n)]);
+  return mergeNews([g, y], n);
 }
 async function marketNews() {
-  const lists = await Promise.all(NEWS_QUERIES.map(q => news(q, 8).catch(() => [])));
-  const seen = new Set(), out = [];
-  lists.flat().sort((a, b) => (b.time || 0) - (a.time || 0)).forEach(x => { const k = x.title.toLowerCase().slice(0, 60); if (!seen.has(k)) { seen.add(k); out.push(x); } });
-  return out.slice(0, 15);
+  const lists = await Promise.all([
+    ...NEWS_QUERIES.map(q => googleNews(q, 8)),
+    rssFeed('https://www.di.se/rss', 'Dagens industri', 12),
+    yahooNews('OMX Stockholm', 8), yahooNews('stock market', 6)
+  ]);
+  return mergeNews(lists, 15);
 }
 
 /* ---------- Morgonbrev ---------- */
