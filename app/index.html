@@ -157,6 +157,11 @@ dialog::backdrop{background:rgba(11,10,31,.55)}
 .nitem .why{font-size:14px;margin-top:6px;padding:8px 10px;border-radius:10px;background:var(--zone)}
 .lvl{font-size:11px;font-weight:800;border-radius:6px;padding:2px 7px;margin-right:6px}
 .lvl.l3{background:var(--dn);color:#fff}.lvl.lpos{background:color-mix(in srgb,var(--up) 18%,transparent);color:var(--up)}.lvl.l2{background:var(--gold);color:var(--goldink)}.lvl.l1{background:var(--zone);color:var(--mut)}
+.modes{border:0;padding:0;margin:4px 0 0;display:grid;gap:8px}.modes legend{font-size:14px;color:var(--mut);margin-bottom:6px}
+.modes label{display:flex;gap:10px;align-items:flex-start;background:var(--zone);border-radius:14px;padding:12px;cursor:pointer;color:var(--ink)}
+.modes input{width:20px;height:20px;min-height:0;flex:none;margin-top:2px;accent-color:var(--brand)}
+.modes small{display:block;color:var(--mut);font-size:13px;font-weight:500}
+.modes label:has(input:checked){outline:2px solid var(--brandt)}
 .seg{display:flex;background:var(--zone);border-radius:12px;padding:3px;margin-bottom:10px}
 .seg button{flex:1;min-height:36px;border:0;background:transparent;border-radius:10px;font-size:14px;padding:4px 6px;color:var(--mut)}
 .seg button[aria-pressed=true]{background:var(--card);color:var(--ink);box-shadow:0 1px 3px rgba(20,18,58,.12)}
@@ -261,6 +266,11 @@ dialog::backdrop{background:rgba(11,10,31,.55)}
       <form class="form" id="sform">
         <label>Kassa för aktiehandel (kr)<input name="cash" type="number" inputmode="decimal" min="0"></label>
         <label>Risk per affär (%)<input name="riskPct" type="number" step="0.1" min="0.1" max="5" inputmode="decimal"></label>
+        <fieldset class="full modes"><legend>Läge</legend>
+          <label><input type="radio" name="mode" value="strikt"><span><b>Strikt</b><small>Alla villkor måste stämma. Få men noggrant utvalda köplägen.</small></span></label>
+          <label><input type="radio" name="mode" value="balans"><span><b>Balanserad</b><small>Bransch och rekylstyrka blir varningar, RSI får vara upp till 70.</small></span></label>
+          <label><input type="radio" name="mode" value="aktiv"><span><b>Aktiv</b><small>Som Balanserad, plus utbrott till nytt högsta och "nästan köpläge" med halv risk.</small></span></label>
+        </fieldset>
         <label class="full">Adress till din Worker<input name="worker" type="url" placeholder="https://aktiekollen-data.dittnamn.workers.dev"></label>
         <p class="small mut full" style="margin:0">Fylls i automatiskt med appens egen adress. Töm fältet och spara för att köra demoläget med påhittade kurser.</p>
         <button class="pri full" type="submit">Spara</button>

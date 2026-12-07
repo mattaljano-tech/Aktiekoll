@@ -27,6 +27,16 @@ const LIST = [
   'STEF-B.ST', 'SUS.ST', 'TRAC-B.ST', 'TRUE-B.ST', 'VERI.ST', 'VPLAY-B.ST', 'WBGR-B.ST', 'XANO-B.ST', 'ZZ-B.ST', 'ACTI.ST',
   'AXIS.ST', 'BMAX.ST', 'BOUL.ST', 'CRED-A.ST', 'ENRO.ST', 'FG.ST', 'GENO.ST', 'HNSA.ST', 'IVSO.ST', 'K2A-B.ST',
   'LUMI.ST', 'MAHA-A.ST', 'NELLY.ST', 'NMAN.ST', 'OP.ST', 'ORES.ST', 'PRFO.ST', 'READ.ST', 'SAS.ST', 'SFAB.ST'
+,
+  // Small Cap (används främst i lägena Balanserad och Aktiv; likviditetskravet sållar bort de minst handlade)
+  'ARP.ST', 'BALCO.ST', 'BRG-B.ST', 'CLAS-B.ST', 'DUST.ST', 'ELON.ST', 'ENZY.ST', 'FMM-B.ST', 'GIGSEK.ST', 'HEXI.ST',
+  'IMMNOV.ST', 'INTEG-B.ST', 'KDEV.ST', 'LINC.ST', 'MAG.ST', 'MOMENT.ST', 'NCC-A.ST', 'NETEL.ST', 'NIL-B.ST', 'NOKIA-SEK.ST',
+  'OASM.ST', 'ONCO.ST', 'PREV-B.ST', 'RAIL.ST', 'RECI-B.ST', 'REZT.ST', 'SAGA-D.ST', 'SBOK.ST', 'SEMC.ST', 'SENS.ST',
+  'SIVE.ST', 'SKF-A.ST', 'SPEC.ST', 'STAR-B.ST', 'SVED-B.ST', 'TEQ.ST', 'TFBANK.ST', 'TRIAN-B.ST', 'VICO.ST', 'VSSAB-B.ST',
+  'WISE.ST', 'XBRANE.ST', 'ACAST.ST', 'ALLIGO-B.ST', 'ANNE-B.ST', 'BICO.ST', 'BTS-B.ST', 'CANTA.ST', 'CAT-B.ST', 'CRNO-B.ST',
+  'EG7.ST', 'ELTEL.ST', 'EPEN.ST', 'FLAT-B.ST', 'G5EN.ST', 'GREEN.ST', 'HPOL-B.ST', 'ISOFOL.ST', 'KAR.ST', 'KNOW.ST',
+  'LAMM-B.ST', 'MSON-B.ST', 'NAXS.ST', 'NOBI.ST', 'NWG.ST', 'OPTI.ST', 'ORT-B.ST', 'PIERCE.ST', 'PLEJD.ST', 'PRIC-B.ST',
+  'QLIRO.ST', 'RUGB.ST', 'SDS.ST', 'SLEEP.ST', 'SOF-B.ST', 'STWK.ST', 'SYNACT.ST', 'TOBII.ST', 'TRANS.ST', 'VOLO.ST'
 ];
 export const UNIVERSE = [...new Set(LIST)];
 

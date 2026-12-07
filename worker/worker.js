@@ -69,7 +69,7 @@ export default {
             trades: Array.isArray(body.trades) ? body.trades.slice(0, 500) : [],
             watch: Array.isArray(body.watch) ? body.watch.slice(0, 60) : [],
             appUrl: typeof body.appUrl === 'string' ? body.appUrl.slice(0, 200) : '',
-            settings: { cash: +(body.settings && body.settings.cash) || 50000, riskPct: +(body.settings && body.settings.riskPct) || 1 },
+            settings: { cash: +(body.settings && body.settings.cash) || 50000, riskPct: +(body.settings && body.settings.riskPct) || 1, mode: ['strikt', 'balans', 'aktiv'].includes(body.settings && body.settings.mode) ? body.settings.mode : 'strikt' },
             savedAt: new Date().toISOString()
           };
           await env.DB.put('state', JSON.stringify(state));
@@ -372,6 +372,7 @@ async function screenBatch(env, state, force, size = 40) {
   const scr = (await env.DB.get('screen', 'json')) || { items: {} };
   const daily = await getDaily(env);
   const maxP = maxPrice(state);
+  const mode = (state && state.settings && state.settings.mode) || 'strikt';
   let idx = null; try { idx = await chart(INDEX, '3y'); } catch (e) { }
   const bad = (await env.DB.get('badSymbols', 'json')) || {};
   // Heta aktier först: de som är i köpläge eller nära (Bevaka med minst 3 poäng) kollas varje körning
@@ -395,9 +396,9 @@ async function screenBatch(env, state, force, size = 40) {
       const d = await chart(sym, '3y');
       if (secMap[sym] === undefined && secCount < secMax) { secCount++; const sec = await getSector(env, sym); if (sec !== null) secMap[sym] = sec; }
       const sector = secMap[sym] ? secStats[secMap[sym]] : null;
-      let r = A.screen(d, idx, { dayFraction, cash: 50000, riskPct: 1, sector });
+      let r = A.screen(d, idx, { dayFraction, cash: 50000, riskPct: 1, sector, mode });
       // Köpläge? Kontrollera rapportdatum och X-dag innan det räknas som grönt
-      if (r.light === 'gron' && evCount < 3) { evCount++; const ev = await getEvents(env, sym).catch(() => null); if (ev && (ev.earnings || ev.exDiv)) r = A.screen(d, idx, { dayFraction, cash: 50000, riskPct: 1, events: ev, sector }); }
+      if (r.light === 'gron' && evCount < 3) { evCount++; const ev = await getEvents(env, sym).catch(() => null); if (ev && (ev.earnings || ev.exDiv)) r = A.screen(d, idx, { dayFraction, cash: 50000, riskPct: 1, events: ev, sector, mode }); }
       const wasBuy = (scr.items[sym] || {}).light === 'gron';
       scr.items[sym] = { ...r, name: d.name || sym, sector: secMap[sym] || null, at: new Date().toISOString() };
       const newBuy = r.light === 'gron' && !wasBuy;
@@ -627,7 +628,7 @@ async function evening(env, force) {
   for (const sym of symbols) {
     try {
       const d = await chart(sym, '3y');
-      const a = A.analyze(d, idx, settings);
+      const a = A.analyze(d, idx, { ...settings, mode: settings.mode || 'strikt' });
       scan[sym] = { light: a.verdict.light, title: a.verdict.title, risk: a.risk.score, price: a.price, at: new Date().toISOString().slice(0, 10) };
       const name = ((state.watch || []).find(w => w.symbol === sym) || {}).name || d.name || sym;
       if (a.verdict.light === 'gron' && (prev[sym] || {}).light !== 'gron') greens.push({ sym, name, a });

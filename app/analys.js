@@ -116,6 +116,14 @@
     const support = pv.lows.filter(x => x.p < price).sort((x, y) => y.p - x.p)[0];
     const resist = pv.highs.filter(x => x.p > price * 1.005).sort((x, y) => x.p - y.p)[0];
 
+    /* Läge: strikt (alla villkor), balans (bransch och rekylstyrka blir varningar, RSI upp till 70)
+       eller aktiv (som balans + utbrott som andra upplägg + nästan köpläge med halv risk) */
+    const mode = ['strikt', 'balans', 'aktiv'].includes(opts.mode) ? opts.mode : 'strikt';
+    const rsiHi = mode === 'strikt' ? 65 : 70;
+    const hi40 = Math.max(...c.slice(n - 41, n - 1)), lo40 = Math.min(...c.slice(n - 41, n - 1));
+    const volR = d.v[n - 1] / ((mean(d.v.slice(n - 21, n - 1)) || 1) * clamp(opts.dayFraction == null ? 1 : opts.dayFraction, 0.1, 1));
+    const breakout = mode === 'aktiv' && price > hi40 && hi40 / lo40 - 1 < 0.15 && volR >= 1.5 && price > ma200 && ma200 > ma200Prev;
+
     /* Stop loss: under närmaste stöd om det ligger 1–3 ATR bort, annars 2 ATR */
     let stop = price - 2 * atrNow, stopWhy = '2 × ATR under kursen', supportFar = false;
     if (support) {
@@ -124,6 +132,7 @@
       // Ligger närmaste stöd mer än 3,5 ATR bort är rekylen spretig
       supportFar = (price - support.p) / atrNow > 3.5;
     }
+    if (breakout) { stop = price - 2 * atrNow; stopWhy = 'utbrott: 2 × ATR under kursen'; supportFar = false; }
     const R = price - stop;
     const target = price + 2 * R;
     const target2 = price + 3 * R;
@@ -167,28 +176,30 @@
     const checks = [
       { id: 'trend', ok: price > ma200 && ma200 > ma200Prev, must: true, text: 'Upptrend: kursen över ett stigande MA200', val: `MA200 ${ma200.toFixed(2)}, ${ma200 > ma200Prev ? 'stigande' : 'fallande'}` },
       { id: 'liq', ok: turnover >= 10e6, must: true, text: 'Tillräcklig likviditet: minst 10 Mkr per dag', val: fmtMkr(turnover) },
-      { id: 'pull', ok: price >= ma50 * 0.97 && price <= ma50 * 1.06, text: 'Nära MA50 (köpläge efter rekyl, inte utdragen)', val: `${((price / ma50 - 1) * 100).toFixed(1)} % från MA50` },
-      { id: 'rsi', ok: rsiNow >= 35 && rsiNow <= 65, text: 'RSI mellan 35 och 65 (inte överköpt)', val: `RSI ${rsiNow.toFixed(0)}` },
-      { id: 'turn', ok: price > c[n - 4], text: 'Har vänt upp de senaste dagarna', val: `${((price / c[n - 4] - 1) * 100).toFixed(1)} % på 3 dagar` },
+      { id: 'pull', ok: breakout || (price >= ma50 * 0.97 && price <= ma50 * 1.06), text: breakout ? 'Utbrott: nytt 40-dagarshögsta efter lugn period, på hög volym' : 'Nära MA50 (köpläge efter rekyl, inte utdragen)', val: breakout ? `Över ${hi40.toFixed(2)}, volym ${volR.toFixed(1)}× normalt` : `${((price / ma50 - 1) * 100).toFixed(1)} % från MA50` },
+      { id: 'rsi', ok: breakout ? rsiNow <= 80 : rsiNow >= 35 && rsiNow <= rsiHi, text: breakout ? 'RSI högst 80 (inte extremt överköpt)' : `RSI mellan 35 och ${rsiHi} (inte överköpt)`, val: `RSI ${rsiNow.toFixed(0)}` },
+      { id: 'turn', ok: breakout || price > c[n - 4], text: 'Har vänt upp de senaste dagarna', val: `${((price / c[n - 4] - 1) * 100).toFixed(1)} % på 3 dagar` },
       { id: 'rr', ok: rrToRes >= 2, text: 'Minst 2R upp till närmaste motstånd', val: resistance ? `${rrToRes.toFixed(1)} R till ${resistance.toFixed(2)}` : 'Inget motstånd i närheten' },
       { id: 'risk', ok: risk.score <= 7, text: 'Riskbetyg högst 7', val: `${risk.score} / 10` },
       { id: 'market', ok: marketUp !== false, text: 'Börsen i upptrend: index över stigande MA50, eller över stigande MA200 utan fritt fall', val: idxTxt },
       { id: 'rs', ok: rs3m == null || rs3m > 0, text: 'Starkare än börsen senaste 3 månaderna', val: rs3m == null ? 'Ingen indexdata' : `${rs3m >= 0 ? '+' : ''}${(rs3m * 100).toFixed(1).replace('.', ',')} % jämfört med OMXS30` },
-      { id: 'rsPull', ok: pullRel == null || pullRel >= -0.03, text: 'Har fallit mindre än börsen under rekylen', val: pullTxt },
-      { id: 'sector', ok: !opts.sector || opts.sector.n < 3 || opts.sector.breadth >= 0.5, text: 'Branschen går åt rätt håll: minst hälften av branschens aktier över MA50', val: !opts.sector || opts.sector.n < 3 ? 'Bransch okänd eller för få bolag' : `${opts.sector.name}: ${Math.round(opts.sector.breadth * opts.sector.n)} av ${opts.sector.n} över MA50, ${opts.sector.mom >= 0 ? '+' : ''}${(opts.sector.mom * 100).toFixed(1).replace('.', ',')} % senaste månaden` },
+      { id: 'rsPull', soft: mode !== 'strikt', ok: pullRel == null || pullRel >= -0.03, text: 'Har fallit mindre än börsen under rekylen', val: pullTxt },
+      { id: 'sector', soft: mode !== 'strikt', ok: !opts.sector || opts.sector.n < 3 || opts.sector.breadth >= 0.5, text: 'Branschen går åt rätt håll: minst hälften av branschens aktier över MA50', val: !opts.sector || opts.sector.n < 3 ? 'Bransch okänd eller för få bolag' : `${opts.sector.name}: ${Math.round(opts.sector.breadth * opts.sector.n)} av ${opts.sector.n} över MA50, ${opts.sector.mom >= 0 ? '+' : ''}${(opts.sector.mom * 100).toFixed(1).replace('.', ',')} % senaste månaden` },
       { id: 'report', ok: !reportSoon, text: 'Ingen rapport de närmaste två veckorna', val: dRep == null ? 'Rapportdatum okänt, kontrollera hos Avanza' : dRep < 0 ? 'Rapport nyss' : `Rapport om ${dRep} dagar (${new Date(ev.earnings).toLocaleDateString('sv-SE')})` }
     ];
     const mustOk = checks.filter(x => x.must).every(x => x.ok);
-    const okCount = checks.filter(x => x.ok).length;
+    const hardFails = checks.filter(x => !x.soft && !x.ok), softFails = checks.filter(x => x.soft && !x.ok);
+    const only = id => hardFails.length === 1 && hardFails[0].id === id;
     let verdict;
     if (!mustOk || risk.score >= 9) verdict = { light: 'rod', title: 'Avstå enligt reglerna', text: !checks[0].ok ? 'Aktien är inte i en upptrend. Swing-upplägget handlar bara med trenden.' : !checks[1].ok ? 'För låg omsättning. Det kan bli svårt att sälja när du vill.' : 'Risken är mycket hög.' };
-    else if (reportSoon && okCount === checks.length - 1) verdict = { light: 'gul', title: 'Vänta på rapporten', text: `Allt annat stämmer, men bolaget rapporterar om ${dRep} dagar. Kursen kan hoppa 5–15 % över natten, förbi din stop loss. Vänta tills rapporten är ute.` };
-    else if (marketUp === false && okCount === checks.length - 1) verdict = { light: 'gul', title: 'Bevaka – börsen är svag', text: 'Aktien uppfyller allt, men hela börsen är i nedtrend. Då slår fler köp fel. Vänta, eller handla med halv risk.' };
-    else if (okCount === checks.length) verdict = { light: 'gron', title: 'Köpläge enligt reglerna', text: 'Alla villkor i swing-upplägget är uppfyllda. Kontrollera fundamentan innan du köper.' };
+    else if (reportSoon && only('report')) verdict = { light: 'gul', title: 'Vänta på rapporten', text: `Allt annat stämmer, men bolaget rapporterar om ${dRep} dagar. Kursen kan hoppa 5–15 % över natten, förbi din stop loss. Vänta tills rapporten är ute.` };
+    else if (marketUp === false && only('market')) verdict = { light: 'gul', title: 'Bevaka – börsen är svag', text: 'Aktien uppfyller allt, men hela börsen är i nedtrend. Då slår fler köp fel. Vänta, eller handla med halv risk.' };
+    else if (!hardFails.length) verdict = { light: 'gron', title: breakout ? 'Köpläge: utbrott' : 'Köpläge enligt reglerna', text: breakout ? 'Aktien bryter upp till nytt högsta efter en lugn period, på hög volym. Kontrollera fundamentan innan du köper.' : 'Alla villkor i swing-upplägget är uppfyllda. Kontrollera fundamentan innan du köper.' };
+    else if (mode === 'aktiv' && hardFails.length === 1 && ['rsi', 'turn', 'rs'].includes(hardFails[0].id)) verdict = { light: 'gron', half: true, title: 'Nästan köpläge – halv risk', text: `Ett mjukare villkor saknas (${hardFails[0].text.toLowerCase()}). Läget Aktiv tillåter köp med halv risk.` };
     else verdict = { light: 'gul', title: 'Bevaka', text: 'Trenden är rätt, men alla villkor är inte uppfyllda. Lägg aktien på bevakning och vänta på bättre läge.' };
 
     /* Positionsstorlek */
-    const riskKr = cash * riskPct / 100;
+    const riskKr = cash * riskPct / 100 * (verdict.half ? 0.5 : 1);
     let shares = Math.floor(riskKr / (R * fx));
     const capShares = Math.floor(cash * 0.15 / (price * fx));
     const capped = shares > capShares; if (capped) shares = capShares;
@@ -198,12 +209,13 @@
     if (test) shares = Math.max(shares, Math.floor(cash / (price * fx)));
     const warnings = [];
     if (divSoon) warnings.push(`X-dag för utdelning om ${dDiv} dagar (${new Date(ev.exDiv).toLocaleDateString('sv-SE')}). Kursen faller då med ungefär utdelningen, vilket kan lösa ut din stop loss i onödan.`);
+    softFails.forEach(x => warnings.push(`${x.text}: nej (${x.val}). I läget ${mode === 'balans' ? 'Balanserad' : 'Aktiv'} är det en varning, inget krav.`));
     if (supportFar) warnings.push('Närmaste stöd ligger mer än 3,5 ATR under kursen. Rekylen är spretig, och stop loss hamnar mitt i ingenmansland. Avstå hellre.');
     if (test && shares <= 2) warnings.push('Med så få aktier går det inte att sälja hälften vid mål 1. Sälj allt vid mål 1 (2R).');
 
     return {
       price, chg1d, chg1y, marketUp, rs3m, ma50, ma200, rsi: rsiNow, atr: atrNow, vol, mdd, beta: b, turnover, hi52, lo52,
-      support: support ? support.p : null, resistance, stop, stopWhy, R, target, target2, rrToRes, hold, risk, checks, verdict, warnings, reportDays: dRep, exDivDays: dDiv,
+      support: support ? support.p : null, resistance, stop, stopWhy, R, target, target2, rrToRes, hold, risk, checks, verdict, warnings, reportDays: dRep, exDivDays: dDiv, mode, setup: breakout ? 'utbrott' : 'rekyl',
       position: { shares, value: shares * price * fx, maxLoss: shares * R * fx, riskKr, capped, test },
       series: { t: d.t.slice(-252), c: c.slice(-252), m50: m50.slice(-252), m200: m200.slice(-252) },
       pivotOffset: off
@@ -250,7 +262,8 @@
     const ck = id => a.checks.find(x => x.id === id).ok;
     const reasons = []; let score = 0;
     const r = (pts, txt) => { score += pts; if (txt) reasons.push(txt); };
-    if (a.verdict.light === 'gron') r(5, 'Köpläge enligt reglerna');
+    if (a.verdict.light === 'gron' && a.verdict.half) r(4, 'Nästan köpläge, halv risk');
+    else if (a.verdict.light === 'gron') r(5, a.setup === 'utbrott' ? 'Köpläge: utbrott på hög volym' : 'Köpläge enligt reglerna');
     else if (ck('trend') && ck('pull') && ck('turn')) r(3, 'Rekyl mot MA50 i upptrend som vänder upp');
     if (ck('trend') && a.price >= prevHigh) r(2, 'Nytt 52-veckorshögsta');
     if (volRatio >= 2) r(2, `Ovanligt hög volym (${volRatio.toFixed(1).replace('.', ',')}×)`);
@@ -259,10 +272,10 @@
     if (!ck('trend')) score -= 3;
     if (!ck('liq')) score -= 3;
     if (a.risk.score >= 8) score -= 2;
-    const LBL = { sector: 'branschen i upptrend', rsPull: 'föll mindre än börsen i rekylen', report: 'ingen rapport inom två veckor', trend: 'upptrend (över stigande MA200)', liq: 'likviditet', pull: 'läge nära MA50', rsi: 'RSI 35–65', turn: 'vändning uppåt', rr: 'minst 2R till motstånd', risk: 'riskbetyg högst 7', market: 'börsen i upptrend', rs: 'starkare än börsen' };
-    const missing = a.checks.filter(x => !x.ok).map(x => LBL[x.id] || x.text);
+    const LBL = { sector: 'branschen i upptrend', rsPull: 'föll mindre än börsen i rekylen', report: 'ingen rapport inom två veckor', trend: 'upptrend (över stigande MA200)', liq: 'likviditet', pull: 'läge nära MA50', rsi: a.mode === 'strikt' ? 'RSI 35–65' : 'RSI 35–70', turn: 'vändning uppåt', rr: 'minst 2R till motstånd', risk: 'riskbetyg högst 7', market: 'börsen i upptrend', rs: 'starkare än börsen' };
+    const missing = a.checks.filter(x => !x.ok && !x.soft).map(x => LBL[x.id] || x.text);
     const ret20 = d.c.length > 21 ? a.price / d.c[d.c.length - 22] - 1 : 0;
-    return { score, reasons, missing, aboveMa50: a.price > a.ma50, ret20, light: a.verdict.light, price: a.price, chg1d: a.chg1d, volRatio, risk: a.risk.score, stop: a.stop, target: a.target, rs3m: a.rs3m };
+    return { score, reasons, missing, aboveMa50: a.price > a.ma50, ret20, light: a.verdict.light, half: !!a.verdict.half, setup: a.setup, price: a.price, chg1d: a.chg1d, volRatio, risk: a.risk.score, stop: a.stop, target: a.target, rs3m: a.rs3m };
   }
 
   /* ---------- Backtest: hur hade reglerna gått på den här aktien? ----------
@@ -278,22 +291,29 @@
     if (idx) { const ic = clean(idx), im = sma(ic.c, 200), i50 = sma(ic.c, 50); imap = new Map(); ic.t.forEach((t, i) => imap.set(Math.floor(t / 86400), { c: ic.c[i], m: im[i], m50: i50, m200: im, i, arr: ic.c })); }
     const day = t => Math.floor(t / 86400);
     const trades = []; let i = 220;
+    const vr = variant === 'alla' ? 'strikt' : variant;
+    const rsiHi = vr === 'strikt' ? 65 : 70;
     while (i < n - 1) {
       const p = c[i], at = A_[i];
       const trend = p > m200[i] && m200[i] > m200[i - 20];
       const pull = p >= m50[i] * 0.97 && p <= m50[i] * 1.06;
       const turn = p > c[i - 3];
-      let ok = trend && pull && turn;
+      let brk = false;
+      if (vr === 'aktiv' && trend) {
+        const h40 = Math.max(...c.slice(i - 40, i)), l40 = Math.min(...c.slice(i - 40, i));
+        brk = p > h40 && h40 / l40 - 1 < 0.15 && d.v[i] >= 1.5 * (mean(d.v.slice(i - 20, i)) || 1);
+      }
+      let ok = trend && ((pull && turn) || brk), w = 1;
       let stop = p - 2 * at;
       const lowWin = d.l.slice(i - 40, i + 1), hiWin = d.h.slice(i - 130, i);
       const sup = Math.min(...lowWin.slice(-15));
-      if (p - (sup - 0.25 * at) >= at && p - (sup - 0.25 * at) <= 3 * at) stop = sup - 0.25 * at;
+      if (!brk && p - (sup - 0.25 * at) >= at && p - (sup - 0.25 * at) <= 3 * at) stop = sup - 0.25 * at;
       const Rk = p - stop;
-      if (ok && variant === 'alla') {
+      if (vr !== 'grund' && trend && (pull || brk)) {
         const liq = mean(c.slice(i - 59, i + 1).map((x, k) => x * d.v[i - 59 + k])) * (opts.fx || 1) >= 10e6;
-        const rsiOk = R[i] >= 35 && R[i] <= 65;
+        const rsiOk = brk ? R[i] <= 80 : R[i] >= 35 && R[i] <= rsiHi;
         const res = hiWin.filter(h => h > p * 1.005);
-        const rr = res.length ? (Math.min(...res) - p) / Rk : 9;
+        const rr = brk || !res.length ? 9 : (Math.min(...res) - p) / Rk;
         let mkt = true, rs = true, rsPull = true;
         const ix = imap && imap.get(day(d.t[i]));
         if (ix && ix.m && ix.i >= 63) {
@@ -305,7 +325,12 @@
           const sDD = p / Math.max(...c.slice(i - 19, i + 1)) - 1, iDD = A2[j0] / Math.max(...A2.slice(j0 - 19, j0 + 1)) - 1;
           rsPull = sDD - iDD >= -0.03;
         }
-        ok = liq && rsiOk && rr >= 2 && mkt && rs && rsPull;
+        const t2 = brk || turn;
+        const soft = [rsiOk, rs, t2].filter(x => !x).length;
+        const base = liq && rr >= 2 && mkt && (vr !== 'strikt' || rsPull);
+        if (base && soft === 0) ok = true;
+        else if (vr === 'aktiv' && base && soft === 1 && (pull || brk)) { ok = true; w = 0.5; }
+        else ok = false;
       }
       if (!ok || !(Rk > 0)) { i++; continue; }
       const k = 2 * Rk / at, tStop = Math.round(k * k * 1.5);
@@ -324,7 +349,7 @@
       if (exitP == null) { exitP = c[n - 1]; why = 'Öppen'; j = n - 1; }
       const rest = half ? 0.5 : 1;
       result += rest * (exitP - p) / Rk;
-      trades.push({ in: i, out: j, entry: p, exit: exitP, r: result, why, date: d.t[i], days: j - i });
+      trades.push({ in: i, out: j, entry: p, exit: exitP, r: result * w, w, why, date: d.t[i], days: j - i });
       i = j + 1;
     }
     const closed = trades.filter(t => t.why !== 'Öppen');

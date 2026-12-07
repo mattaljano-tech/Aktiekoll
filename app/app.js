@@ -13,7 +13,7 @@
   const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
   const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
-  let settings = Object.assign({ cash: 50000, riskPct: 1, worker: '', syncKey: '' }, store.get('settings', {}));
+  let settings = Object.assign({ cash: 50000, riskPct: 1, worker: '', syncKey: '', mode: 'strikt' }, store.get('settings', {}));
   // Appen och Workern ligger på samma adress: använd den automatiskt
   if (store.get('settings', {}).worker === undefined && /^https?:$/.test(location.protocol) && !/^(localhost|127\.)/.test(location.hostname)) settings.worker = location.origin;
   const isDemo = () => !settings.worker;
@@ -101,7 +101,7 @@
     try {
       const [d, idx, events, sector] = await Promise.all([chart(symbol), indexSeries(), isDemo() ? Promise.resolve({}) : api('/events?symbol=' + encodeURIComponent(symbol)).catch(() => ({})), isDemo() ? Promise.resolve(null) : api('/sector?symbol=' + encodeURIComponent(symbol)).catch(() => null)]);
       const fx = await fxRate(d.currency);
-      const a = Analys.analyze(d, idx, { cash: settings.cash, riskPct: settings.riskPct, fx, events, sector: sector && sector.name ? sector : null });
+      const a = Analys.analyze(d, idx, { cash: settings.cash, riskPct: settings.riskPct, fx, events, sector: sector && sector.name ? sector : null, mode: settings.mode });
       current = { symbol, name: d.name || name || symbol, currency: d.currency || 'SEK', fx, a, d, idx, sector: sectors[symbol] || '' };
       const w = store.get('watch', []); const wi = w.find(x => x.symbol === symbol);
       if (wi) { wi.light = a.verdict.light; wi.risk = a.risk.score; wi.at = today(); store.set('watch', w); }
@@ -130,7 +130,7 @@
     const L = a.verdict.light, stampTxt = { gron: 'Köpläge', gul: 'Bevaka', rod: 'Avstå' }[L] || 'Bevaka';
     const gain = a.position.shares * (a.target - a.price) * (current.fx || 1);
     const say = L === 'gron'
-      ? `Köp <b>${a.position.shares} st</b> för ${kr(a.position.value)}. Sälj om den faller till <b>${p(a.stop)}</b>, då förlorar du högst ${kr(a.position.maxLoss)}. ${a.position.shares <= 2 ? 'Sälj allt' : 'Ta hem vinst'} vid <b>${p(a.target)}</b>, ungefär +${kr(gain)}. Räkna med ${holdTxt}.`
+      ? `${a.verdict.half ? esc(a.verdict.text) + ' ' : ''}Köp <b>${a.position.shares} st</b> för ${kr(a.position.value)}. Sälj om den faller till <b>${p(a.stop)}</b>, då förlorar du högst ${kr(a.position.maxLoss)}. ${a.position.shares <= 2 ? 'Sälj allt' : 'Ta hem vinst'} vid <b>${p(a.target)}</b>, ungefär +${kr(gain)}. Räkna med ${holdTxt}.`
       : L === 'gul'
         ? (a.verdict.title === 'Vänta på rapporten' ? esc(a.verdict.text) : `Vänta. Det här saknas: ${esc(missing.join(', '))}. Lägg aktien på bevakning, så säger appen till när allt stämmer.`)
         : `Låt bli just nu. ${esc(a.verdict.text)}`;
@@ -141,7 +141,7 @@
         <div class="qprice"><b class="num">${p(a.price)}</b><span class="num small" style="color:${a.chg1d >= 0 ? 'var(--up)' : 'var(--dn)'}">${pct(a.chg1d, 2)} idag</span> <span class="small mut num">${pct(a.chg1y, 0)} på ett år</span></div></div>
 
       <div class="verdict ${L}">
-        <div class="vt"><h2>${L === 'gron' ? 'Köpläge' : L === 'gul' ? 'Inte riktigt än' : 'Avstå'}</h2><span class="stamp ${L}">${okN} av ${a.checks.length} villkor</span></div>
+        <div class="vt"><h2>${L === 'gron' ? (a.verdict.half ? 'Nästan köpläge' : a.setup === 'utbrott' ? 'Köpläge: utbrott' : 'Köpläge') : L === 'gul' ? 'Inte riktigt än' : 'Avstå'}</h2>${a.verdict.half ? '<span class="stamp gul">Halv risk</span>' : ''}<span class="stamp ${L}">${okN} av ${a.checks.length} villkor</span></div>
         <div class="say">${say}</div>
         <div id="newsWarn" class="say" hidden></div>
         ${(a.warnings || []).map(w => `<div class="say"><span class="lvl l2">Obs</span> ${esc(w)}</div>`).join('')}
@@ -311,7 +311,7 @@
   function demoMarket() {
     const names = [['^OMX', 'OMXS30'], ['^GSPC', 'S&P 500 (USA)'], ['^IXIC', 'Nasdaq (USA)'], ['^GDAXI', 'DAX (Tyskland)'], ['^N225', 'Nikkei (Japan)'], ['USDSEK=X', 'Dollar i kronor']];
     const indices = names.map(([symbol, name], i) => { const d = Analys.demoSeries(40 + i, 0.0004), c = d.c, n = c.length; return { symbol, name, price: c[n - 1], chg1d: c[n - 1] / c[n - 2] - 1, spark: c.slice(-30) }; });
-    const cands = DEMO.map(x => ({ sym: x.symbol, name: x.name, ...Analys.screen(Analys.demoSeries(x.seed, x.drift), Analys.demoSeries(99, 0.0004), { dayFraction: 0.6 }) })).sort((a, b) => b.score - a.score).filter(c => c.score >= 2);
+    const cands = DEMO.map(x => ({ sym: x.symbol, name: x.name, ...Analys.screen(Analys.demoSeries(x.seed, x.drift), Analys.demoSeries(99, 0.0004), { dayFraction: 0.6, mode: settings.mode }) })).sort((a, b) => b.score - a.score).filter(c => c.score >= 2);
     return { buys: cands.filter(c => c.light === 'gron'), indices, summary: 'Demoläge: påhittade siffror. Koppla Workern under Inställningar för riktig marknadsdata och nyheter.', candidates: cands, up: [...cands].sort((a, b) => b.chg1d - a.chg1d).slice(0, 3), down: [...cands].sort((a, b) => a.chg1d - b.chg1d).slice(0, 3), screenedCount: cands.length };
   }
   let idagAt = 0, cFilter = 'alla', lastMarket = null;
@@ -343,7 +343,7 @@
     cands = cands.filter(c => c.price <= maxP);
     $('cLimit').textContent = `Visar aktier som kostar högst ${kr(maxP)} styck, så att de ryms i din kassa på ${kr(settings.cash)}${settings.cash < 5000 ? '' : ' (15 % per aktie)'}.${before > cands.length ? ` ${before - cands.length} dyrare dolda.` : ''} Ändra kassan under Inställningar.`;
     const why = c => c.light === 'gron' ? 'Alla villkor uppfyllda' : c.missing && c.missing.length ? 'Saknas: ' + c.missing.slice(0, 2).join(', ') + (c.missing.length > 2 ? ` +${c.missing.length - 2}` : '') : (c.reasons[0] || '');
-    $('mCand').innerHTML = cands.length ? cands.slice(0, f === 'allt' ? 300 : 20).map(c => `<li><button data-s="${esc(c.sym)}" data-n="${esc(c.name)}"><span class="nmr">${esc(c.name.replace(/ \(publ\)| AB$|Aktiebolaget /g, ''))}</span><span class="rt num"><b style="font-weight:700">${nf(c.price)}</b></span><span class="chips"><span class="badge ${c.light === 'gron' ? 'gron' : c.light === 'rod' ? 'rod' : 'gul'}">${c.light === 'gron' ? 'Köpläge' : c.light === 'rod' ? 'Avstå' : 'Bevaka'}</span><span class="chip">${esc(why(c))}</span></span>${c.news ? `<span class="small" style="grid-column:1/-1;display:flex;gap:6px;align-items:baseline"><span class="lvl ${c.news.dir < 0 ? 'l3' : c.news.dir > 0 ? 'lpos' : 'l2'}">${esc(c.news.label)}</span><span class="mut" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c.news.title)}</span></span>` : ''}</button></li>`).join('')
+    $('mCand').innerHTML = cands.length ? cands.slice(0, f === 'allt' ? 300 : 20).map(c => `<li><button data-s="${esc(c.sym)}" data-n="${esc(c.name)}"><span class="nmr">${esc(c.name.replace(/ \(publ\)| AB$|Aktiebolaget /g, ''))}</span><span class="rt num"><b style="font-weight:700">${nf(c.price)}</b></span><span class="chips"><span class="badge ${c.light === 'gron' ? 'gron' : c.light === 'rod' ? 'rod' : 'gul'}">${c.light === 'gron' ? (c.half ? 'Halv risk' : c.setup === 'utbrott' ? 'Utbrott' : 'Köpläge') : c.light === 'rod' ? 'Avstå' : 'Bevaka'}</span><span class="chip">${esc(why(c))}</span></span>${c.news ? `<span class="small" style="grid-column:1/-1;display:flex;gap:6px;align-items:baseline"><span class="lvl ${c.news.dir < 0 ? 'l3' : c.news.dir > 0 ? 'lpos' : 'l2'}">${esc(c.news.label)}</span><span class="mut" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c.news.title)}</span></span>` : ''}</button></li>`).join('')
       : `<li class="mut small">${f === 'kop' ? 'Inga aktier i din prisklass har grönt köpläge just nu. Det är normalt: reglerna är strikta, och då är det rätt att vänta.' : isDemo() ? '' : 'Inget sticker ut just nu, eller så har screenern inte hunnit skanna än. Den går igenom 20 aktier var 15:e minut under börsdagen.'}</li>`;
     const mv = arr => (arr || []).map(x => `<li><button data-s="${esc(x.sym)}" data-n="${esc(x.name)}">${esc(x.name)}</button><span class="num ${x.chg1d >= 0 ? 'up' : 'dn'}">${x.chg1d >= 0 ? '+' : ''}${nf(x.chg1d * 100, 1)} %</span></li>`).join('') || '<li class="mut">–</li>';
     $('mUp').innerHTML = mv(m.up); $('mDn').innerHTML = mv(m.down);
@@ -364,13 +364,13 @@
     try {
       const [d, idx, events, sector] = await Promise.all([chart(pick.sym), indexSeries(), isDemo() ? Promise.resolve({}) : api('/events?symbol=' + encodeURIComponent(pick.sym)).catch(() => ({})), isDemo() ? Promise.resolve(null) : api('/sector?symbol=' + encodeURIComponent(pick.sym)).catch(() => null)]);
       const fx = await fxRate(d.currency);
-      const a = Analys.analyze(d, idx, { cash: settings.cash, riskPct: settings.riskPct, fx, events, sector: sector && sector.name ? sector : null });
+      const a = Analys.analyze(d, idx, { cash: settings.cash, riskPct: settings.riskPct, fx, events, sector: sector && sector.name ? sector : null, mode: settings.mode });
       const okN = a.checks.filter(c => c.ok).length, buy = a.verdict.light === 'gron';
       const c = d.c.filter(x => x != null).slice(-60), lo = Math.min(...c, a.stop), hi = Math.max(...c, a.target), Y = v => 64 - (v - lo) / ((hi - lo) || 1) * 60, X = i => i / (c.length - 1) * 300;
       el.innerHTML = `<div class="k">${buy ? 'Dagens chans' : 'Närmast ett köpläge'}</div>
         <div class="nm"><b>${esc(pick.name.replace(/ \(publ\)| AB$|Aktiebolaget /g, ''))}</b><span class="num">${nf(a.price)} kr</span></div>
         <svg viewBox="0 0 300 68" preserveAspectRatio="none" aria-hidden="true"><line x1="0" x2="300" y1="${Y(a.target)}" y2="${Y(a.target)}" stroke="#f5c542" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/><line x1="0" x2="300" y1="${Y(a.stop)}" y2="${Y(a.stop)}" stroke="#ff9e9e" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/><path d="${c.map((v, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join('')}" fill="none" stroke="#fff" stroke-width="2.5" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>
-        <div class="ch">${buy ? '<span class="gold">Köpläge</span>' : '<span>Bevaka</span>'}<span>${okN} av ${a.checks.length} villkor</span><span>Max förlust ${kr(a.position.maxLoss)}</span></div>
+        <div class="ch">${buy ? `<span class="gold">${a.verdict.half ? 'Nästan köpläge' : a.setup === 'utbrott' ? 'Utbrott' : 'Köpläge'}</span>${a.verdict.half ? '<span>Halv risk</span>' : ''}` : '<span>Bevaka</span>'}<span>${okN} av ${a.checks.length} villkor</span><span>Max förlust ${kr(a.position.maxLoss)}</span></div>
         <button id="heroBtn">${buy ? 'Se planen' : 'Se vad som saknas'}</button>`;
       el.dataset.ok = 1;
       $('heroBtn').addEventListener('click', () => { $('q').value = pick.name; analyse(pick.sym, pick.name); });
@@ -417,7 +417,7 @@
     const idx = await indexSeries();
     for (let i = 0; i < w.length; i++) {
       btn.textContent = `Uppdaterar ${i + 1} av ${w.length} …`;
-      try { const d = await chart(w[i].symbol), fx = await fxRate(d.currency), a = Analys.analyze(d, idx, { cash: settings.cash, riskPct: settings.riskPct, fx }); Object.assign(w[i], { light: a.verdict.light, risk: a.risk.score, at: today() }); } catch (e) { w[i].light = 'none'; }
+      try { const d = await chart(w[i].symbol), fx = await fxRate(d.currency), a = Analys.analyze(d, idx, { cash: settings.cash, riskPct: settings.riskPct, fx, mode: settings.mode }); Object.assign(w[i], { light: a.verdict.light, risk: a.risk.score, at: today() }); } catch (e) { w[i].light = 'none'; }
     }
     store.set('watch', w); sync(); btn.disabled = false; btn.textContent = 'Uppdatera alla'; renderWatch();
   });
@@ -503,7 +503,7 @@
   });
 
   /* ---------- Inställningar ---------- */
-  function fillSettings() { pushStatus(); const f = $('sform'); f.cash.value = settings.cash; f.riskPct.value = settings.riskPct; f.worker.value = settings.worker; $('sMsg').textContent = ''; $('nform').syncKey.value = settings.syncKey || ''; }
+  function fillSettings() { pushStatus(); const f = $('sform'); const mr = f.querySelector(`input[name=mode][value=${settings.mode || 'strikt'}]`); if (mr) mr.checked = true; f.cash.value = settings.cash; f.riskPct.value = settings.riskPct; f.worker.value = settings.worker; $('sMsg').textContent = ''; $('nform').syncKey.value = settings.syncKey || ''; }
 
   /* ---------- Synk med Workern (för notiser) ---------- */
   const canSync = () => settings.worker && settings.syncKey;
@@ -517,7 +517,7 @@
   function sync() {
     if (!canSync()) return;
     clearTimeout(syncT);
-    syncT = setTimeout(() => priv('PUT', '/sync', { trades: store.get('journal', []), watch: store.get('watch', []), settings: { cash: settings.cash, riskPct: settings.riskPct }, appUrl: location.origin + location.pathname }).catch(() => { }), 800);
+    syncT = setTimeout(() => priv('PUT', '/sync', { trades: store.get('journal', []), watch: store.get('watch', []), settings: { cash: settings.cash, riskPct: settings.riskPct, mode: settings.mode }, appUrl: location.origin + location.pathname }).catch(() => { }), 800);
   }
   async function pull() {
     if (!canSync()) return;
@@ -534,7 +534,7 @@
     e.preventDefault(); settings.syncKey = e.target.syncKey.value.trim(); store.set('settings', settings);
     if (!canSync()) { $('nMsg').textContent = 'Fyll i både Worker-adress och synk-nyckel.'; return; }
     $('nMsg').textContent = 'Synkar …';
-    try { await priv('PUT', '/sync', { trades: store.get('journal', []), watch: store.get('watch', []), settings: { cash: settings.cash, riskPct: settings.riskPct }, appUrl: location.origin + location.pathname }); $('nMsg').innerHTML = '<span style="color:var(--up)">Sparat och synkat. Workern ser nu dina affärer och din bevakning.</span>'; }
+    try { await priv('PUT', '/sync', { trades: store.get('journal', []), watch: store.get('watch', []), settings: { cash: settings.cash, riskPct: settings.riskPct, mode: settings.mode }, appUrl: location.origin + location.pathname }); $('nMsg').innerHTML = '<span style="color:var(--up)">Sparat och synkat. Workern ser nu dina affärer och din bevakning.</span>'; }
     catch (err) { $('nMsg').innerHTML = `<span style="color:var(--dn)">Synken misslyckades: ${esc(err.message)}</span>`; }
   });
   /* ---------- Pushnotiser ---------- */
@@ -579,8 +579,10 @@
   });
   $('sform').addEventListener('submit', async e => {
     e.preventDefault(); const f = e.target;
-    settings = Object.assign({}, settings, { cash: Math.max(0, +f.cash.value || 0), riskPct: Math.min(5, Math.max(0.1, +f.riskPct.value || 1)), worker: f.worker.value.trim() });
-    store.set('settings', settings); memo.clear(); demoTag(); sync();
+    const oldMode = settings.mode;
+    settings = Object.assign({}, settings, { cash: Math.max(0, +f.cash.value || 0), riskPct: Math.min(5, Math.max(0.1, +f.riskPct.value || 1)), worker: f.worker.value.trim(), mode: (f.querySelector('input[name=mode]:checked') || {}).value || 'strikt' });
+    store.set('settings', settings); memo.clear(); demoTag(); sync(); idagAt = 0; heroSym = null; $('hero').dataset.ok = '';
+    if (oldMode !== settings.mode) setTimeout(() => { $('sMsg').innerHTML += ' Läget är bytt. Gå till Idag och tryck på <b>Skanna alla nu</b>, så räknas listan om med det nya läget.'; }, 50);
     if (settings.worker) {
       $('sMsg').textContent = 'Sparat. Testar Workern …';
       try { await api('/search?q=volvo'); $('sMsg').innerHTML = '<span style="color:var(--up)">Sparat. Workern svarar.</span>'; }
@@ -598,7 +600,7 @@
     try {
       const list = isDemo() ? DEMO.map(x => x.symbol) : await api('/universe');
       const idx = await indexSeries();
-      const res = { alla: [], grund: [], days: 0, stocks: 0, from: null, to: null };
+      const res = { strikt: [], balans: [], aktiv: [], grund: [], days: 0, stocks: 0, from: null, to: null, v: 2 };
       let done = 0, i = 0;
       const worker = async () => {
         while (i < list.length) {
@@ -609,9 +611,9 @@
             res.stocks++;
             const span = (c.t[c.t.length - 1] - c.t[220]) / 86400; res.days = Math.max(res.days, span);
             res.from = Math.min(res.from || Infinity, c.t[220] * 1000); res.to = Math.max(res.to || 0, c.t[c.t.length - 1] * 1000);
-            for (const v of ['alla', 'grund']) {
+            for (const v of ['strikt', 'balans', 'aktiv', 'grund']) {
               const b = Analys.backtest(d, idx, v);
-              if (b) b.trades.forEach(t => res[v].push({ sym, date: t.date * 1000, r: t.r, entry: t.entry, why: t.why, days: t.days }));
+              if (b) b.trades.forEach(t => res[v].push({ sym, date: t.date * 1000, r: t.r, w: t.w, entry: t.entry, why: t.why, days: t.days }));
             }
           } catch (e) { }
           done++; btn.textContent = `Testar ${done} av ${list.length} aktier …`;
@@ -626,11 +628,13 @@
   }
   function renderRuleTest(res) {
     if (!res || !res.stocks) return;
+    if (!res.v) { res.strikt = res.alla || []; res.balans = res.balans || []; res.aktiv = res.aktiv || []; }
+    const MN = { strikt: 'Strikt', balans: 'Balanserad', aktiv: 'Aktiv' }, cur = settings.mode || 'strikt';
     const weeks = Math.max(1, res.days / 7), maxP = maxPrice();
     const stat = arr => { const cl = arr.filter(t => t.why !== 'Öppen'), rs = cl.map(t => t.r); return { n: arr.length, perW: arr.length / weeks, win: rs.length ? rs.filter(r => r > 0).length / rs.length : 0, avg: rs.length ? rs.reduce((s, x) => s + x, 0) / rs.length : 0, inCash: arr.filter(t => t.entry <= maxP).length / weeks }; };
-    const A1 = stat(res.alla), G = stat(res.grund);
+    const S = { strikt: stat(res.strikt), balans: stat(res.balans), aktiv: stat(res.aktiv) }, A1 = S[cur], G = stat(res.grund);
     // Köplägen per månad
-    const mon = {}; res.alla.forEach(t => { const d = new Date(t.date), k = d.getFullYear() * 12 + d.getMonth(); mon[k] = (mon[k] || 0) + 1; });
+    const mon = {}; res[cur].forEach(t => { const d = new Date(t.date), k = d.getFullYear() * 12 + d.getMonth(); mon[k] = (mon[k] || 0) + 1; });
     const k0 = (() => { const d = new Date(res.from); return d.getFullYear() * 12 + d.getMonth(); })(), k1 = (() => { const d = new Date(res.to); return d.getFullYear() * 12 + d.getMonth(); })();
     const ks = []; for (let k = k0; k <= k1; k++) ks.push(k);
     const mx = Math.max(1, ...ks.map(k => mon[k] || 0)), zeroM = ks.filter(k => !mon[k]).length;
@@ -639,7 +643,7 @@
     $('rtSum').textContent = `ca ${nf(A1.perW, 1)} i veckan`;
     $('rtOut').innerHTML = `
       <div class="bt">
-        <div class="pl"><span>Köplägen per vecka</span><b class="num">${nf(A1.perW, 1)}</b><small>${nf(A1.inCash, 1)} i veckan som ryms i din kassa</small></div>
+        <div class="pl"><span>Köplägen per vecka (${MN[cur]})</span><b class="num">${nf(A1.perW, 1)}</b><small>${nf(A1.inCash, 1)} i veckan som ryms i din kassa</small></div>
         <div class="pl"><span>Totalt på ${nf(res.days / 365, 1)} år</span><b class="num">${A1.n}</b><small>bland ${res.stocks} aktier</small></div>
         <div class="pl ${A1.avg > 0 ? "tgt" : A1.avg < 0 ? "stop" : ""}"><span>Snitt per affär</span><b class="num">${A1.avg >= 0 ? '+' : ''}${nf(A1.avg, 2)} R</b><small>${nf(A1.win * 100, 0)} % vinnande</small></div>
         <div class="pl"><span>Månader utan köpläge</span><b class="num">${zeroM} av ${ks.length}</b><small>oftast när börsen var svag</small></div>
@@ -648,9 +652,10 @@
       <svg viewBox="0 0 100 40" preserveAspectRatio="none" style="width:100%;height:110px;display:block" role="img" aria-label="Antal köplägen per månad">${ks.map((k, j) => { const v = mon[k] || 0, h = v / mx * 36; return `<rect x="${(j * W + W * 0.15).toFixed(2)}" y="${(38 - h).toFixed(2)}" width="${(W * 0.7).toFixed(2)}" height="${Math.max(h, 0.6).toFixed(2)}" fill="${v ? css('--brandt') : css('--line')}" rx="0.4"><title>${mName(k)}: ${v}</title></rect>`; }).join('')}</svg>
       <div class="small mut" style="display:flex;justify-content:space-between"><span>${mName(k0)}</span><span>${mName(k1)}</span></div>
       <table class="small" style="width:100%;border-collapse:collapse;margin-top:14px"><tr class="mut"><td></td><td style="text-align:right">Per vecka</td><td style="text-align:right">Vinnande</td><td style="text-align:right">Snitt</td></tr>
-        <tr><td>Alla dina villkor</td><td class="num" style="text-align:right">${nf(A1.perW, 1)}</td><td class="num" style="text-align:right">${nf(A1.win * 100, 0)} %</td><td class="num" style="text-align:right">${A1.avg >= 0 ? '+' : ''}${nf(A1.avg, 2)}R</td></tr>
+        ${['strikt', 'balans', 'aktiv'].map(k => `<tr${k === cur ? ' style="font-weight:800"' : ''}><td>${MN[k]}${k === cur ? ' (ditt läge)' : ''}</td><td class="num" style="text-align:right">${nf(S[k].perW, 1)}</td><td class="num" style="text-align:right">${nf(S[k].win * 100, 0)} %</td><td class="num" style="text-align:right">${S[k].avg >= 0 ? '+' : ''}${nf(S[k].avg, 2)}R</td></tr>`).join('')}
+        <tr><td colspan="4" class="mut" style="padding-top:6px">Totalt resultat på hela perioden: ${['strikt', 'balans', 'aktiv'].map(k => `${MN[k]} ${S[k].n ? (S[k].avg * S[k].n >= 0 ? '+' : '') + nf(S[k].avg * S[k].n, 0) + 'R' : '–'}`).join(', ')}</td></tr>
         <tr><td>Bara grundupplägget</td><td class="num" style="text-align:right">${nf(G.perW, 1)}</td><td class="num" style="text-align:right">${nf(G.win * 100, 0)} %</td><td class="num" style="text-align:right">${G.avg >= 0 ? '+' : ''}${nf(G.avg, 2)}R</td></tr></table>
-      <p class="small mut" style="margin:12px 0 0">Testet räknar med de villkor som går att se i historiken: trend, rekyl, vändning, RSI, likviditet, 2R till motstånd, börsens läge och relativ styrka. Rapportdatum, bransch och riskbetyg finns inte bakåt i tiden, så i verkligheten blir det ungefär 20–30 % färre köplägen. Högst en affär åt gången per aktie. Historiken garanterar inget om framtiden. Kört ${new Date(res.at).toLocaleDateString('sv-SE')}.</p>`;
+      <p class="small mut" style="margin:12px 0 0">Testet räknar med de villkor som går att se i historiken: trend, rekyl, vändning, RSI, likviditet, 2R till motstånd, börsens läge och relativ styrka. Affärer med halv risk räknas som halva R. Rapportdatum, bransch och riskbetyg finns inte bakåt i tiden, så i verkligheten blir det ungefär 20–30 % färre köplägen. Högst en affär åt gången per aktie. Historiken garanterar inget om framtiden. Kört ${new Date(res.at).toLocaleDateString('sv-SE')}.</p>`;
   }
   $('rtRun').addEventListener('click', runRuleTest);
   renderRuleTest(store.get('rt', null));
