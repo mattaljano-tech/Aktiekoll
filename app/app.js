@@ -458,10 +458,17 @@
       const a = Analys.analyze(d, idx, { cash: settings.cash, riskPct: settings.riskPct, fx, events, sector: sector && sector.name ? sector : null, mode: settings.mode });
       const okN = a.checks.filter(c => c.ok).length, buy = a.verdict.light === 'gron';
       const c = d.c.filter(x => x != null).slice(-60), lo = Math.min(...c, a.stop), hi = Math.max(...c, a.target), Y = v => 64 - (v - lo) / ((hi - lo) || 1) * 60, X = i => i / (c.length - 1) * 300;
+      const gain = a.position.shares * (a.target - a.price) * (fx || 1);
+      const hTxt = a.hold.max < 10 ? `${a.hold.min}–${a.hold.max} d` : `${Math.max(1, Math.round(a.hold.min / 5))}–${Math.max(2, Math.round(a.hold.max / 5))} v`;
       el.innerHTML = `<div class="k" style="display:flex;justify-content:space-between;align-items:center"><span>${buy ? 'Dagens chans' : 'Närmast ett köpläge'}</span>${dots}</div>
         <div class="nm"><b>${esc(pick.name.replace(/ \(publ\)| AB$|Aktiebolaget /g, ''))}</b><span class="num">${nf(a.price)} kr</span></div>
         <svg viewBox="0 0 300 68" preserveAspectRatio="none" aria-hidden="true"><line x1="0" x2="300" y1="${Y(a.target)}" y2="${Y(a.target)}" stroke="#f5c542" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/><line x1="0" x2="300" y1="${Y(a.stop)}" y2="${Y(a.stop)}" stroke="#ff9e9e" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/><path d="${c.map((v, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join('')}" fill="none" stroke="#fff" stroke-width="2.5" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>
-        <div class="ch">${buy ? `<span class="gold">${a.verdict.half ? 'Nästan köpläge' : a.setup === 'utbrott' ? 'Utbrott' : 'Köpläge'}</span>${a.verdict.half ? '<span>Halv risk</span>' : ''}` : '<span>Bevaka</span>'}<span>${okN} av ${a.checks.length} villkor</span><span>Max förlust ${kr(a.position.maxLoss)}</span></div>
+        <div class="hk">
+          <div><span>Möjlig vinst</span><b class="num gold">+${kr(gain)}</b><small class="num">+${nf((a.target / a.price - 1) * 100, 1)} %</small></div>
+          <div><span>Max förlust</span><b class="num">${kr(a.position.maxLoss)}</b><small>om stop nås</small></div>
+          <div><span>Tid</span><b class="num">${hTxt}</b><small>till målet</small></div></div>
+        <p class="hsay">${buy ? `Köp ${a.position.shares} st för ${kr(a.position.value)}. Når den målet tjänar du ca ${kr(gain)}, och resten kan ge mer.` : `Blir den ett köpläge kan ${a.position.shares} st för ${kr(a.position.value)} ge ca ${kr(gain)}.`}</p>
+        <div class="ch">${buy ? `<span class="gold">${a.verdict.half ? 'Nästan köpläge' : a.setup === 'utbrott' ? 'Utbrott' : 'Köpläge'}</span>${a.verdict.half ? '<span>Halv risk</span>' : ''}` : '<span>Bevaka</span>'}<span>${okN} av ${a.checks.length} villkor</span></div>
         <button id="heroBtn">${buy ? 'Se planen' : 'Se vad som saknas'}</button>${heroPicks.length > 1 && !store.get('swiped') ? '<p class="small" style="text-align:center;margin-top:8px">Svep åt sidan för fler förslag</p>' : ''}`;
       el.dataset.ok = 1;
       $('heroBtn').addEventListener('click', () => { $('q').value = pick.name; analyse(pick.sym, pick.name); });
