@@ -608,11 +608,37 @@ async function morning(env, force) {
   const lines = [m.summary];
   if (top.length) lines.push('', 'Kolla in idag:', ...top.map(x => `• ${x.name}: ${x.reasons.join(', ')}`));
   const open = openTrades(state);
-  if (open.length) lines.push('', `Du har ${open.length} öppna affärer. Larm kommer under dagen.`);
+  if (open.length) lines.push('', ...(await morningTrades(env, open)));
   await notify(env, { title: 'God morgon – börsen idag', msg: lines.join('\n'), prio: 3, tags: ['sunrise'], click: state && state.appUrl ? state.appUrl + '#idag' : undefined });
   daily.morning = true; await env.DB.put('daily', JSON.stringify(daily));
   return { sent: 1 };
 }
+
+/* Genomgång av öppna affärer före öppning: kurs mot stop, rapport, X-dag och nattens nyheter */
+async function morningTrades(env, open) {
+  const out = ['Dina affärer före öppning:'];
+  const alerts = (await env.DB.get('newsAlerts', 'json')) || [], bySym = (await env.DB.get('newsBySym', 'json')) || {};
+  const day = 86400e3, now = Date.now(), dname = ms => { const d = Math.round((new Date(new Date(ms).toDateString()) - new Date(new Date(now).toDateString())) / day); return d === 0 ? 'idag' : d === 1 ? 'imorgon' : new Date(ms).toLocaleDateString('sv-SE', { weekday: 'long', timeZone: 'Europe/Stockholm' }); };
+  for (const t of open.slice(0, 6)) {
+    const bits = [];
+    try {
+      const d = await chart(t.symbol, '1mo'), closes = d.c.filter(c => c != null), last = d.price || closes[closes.length - 1];
+      const room = (last - t.stop) / last;
+      bits.push(room <= 0 ? `stängde UNDER din stop (${fmt(last)} mot ${fmt(t.stop)}). Stop loss säljer troligen vid öppning` : room < 0.02 ? `bara ${(room * 100).toFixed(1).replace('.', ',')} % över stop, kan säljas tidigt idag` : `${(room * 100).toFixed(0)} % över stop`);
+    } catch (e) { bits.push('kursen gick inte att hämta'); }
+    try {
+      const ev = await getEvents(env, t.symbol);
+      if (ev.earnings && ev.earnings - now > -day && ev.earnings - now < 3 * day) bits.push(`rapport ${dname(ev.earnings)}, kursen kan hoppa kraftigt åt båda hållen`);
+      if (ev.exDiv && ev.exDiv - now > -day && ev.exDiv - now < 3 * day) bits.push(`X-dag ${dname(ev.exDiv)}: kursen sjunker med utdelningen och kan nå din stop utan att något är fel`);
+    } catch (e) { }
+    const news = [...alerts.filter(x => x.symbol === t.symbol), ...(bySym[t.symbol] || [])].filter(x => now - x.time < 20 * 3600e3).sort((a, b) => b.time - a.time);
+    if (news.length) { const n = news[0]; bits.push(`ny nyhet${n.dir < 0 ? ' (negativ)' : n.dir > 0 ? ' (positiv)' : ''}: "${String(n.title).slice(0, 90)}"`); }
+    out.push(`• ${t.name || t.symbol}: ${bits.map((b, i) => i ? b[0].toUpperCase() + b.slice(1) : b).join('. ')}.`);
+  }
+  if (open.length > 6) out.push(`… och ${open.length - 6} till. Larm kommer under dagen.`);
+  return out;
+}
+const fmt = v => Number(v).toLocaleString('sv-SE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 /* ---------- Efter stängning: skanna bevakning + daglig sammanfattning ---------- */
 async function evening(env, force) {
