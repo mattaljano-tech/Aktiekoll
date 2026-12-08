@@ -70,7 +70,7 @@
     if (v === 'journal') { renderJournal(); renderPortfolio(); }
     if (v === 'installningar') fillSettings();
     window.scrollTo(0, 0);
-    try { history.replaceState(null, '', '#' + v + location.search.replace(/^.*/, '')); } catch (e) { }
+    try { history.replaceState(null, '', location.pathname + '#' + v); } catch (e) { }
   }
   document.querySelector('.tabs').addEventListener('click', e => { const b = e.target.closest('button'); if (b) show(b.dataset.v); });
   document.querySelector('.gear').addEventListener('click', () => show('installningar'));
@@ -108,7 +108,8 @@
       const [d, idx, events, sector] = await Promise.all([chart(symbol), indexSeries(), isDemo() ? Promise.resolve({}) : api('/events?symbol=' + encodeURIComponent(symbol)).catch(() => ({})), isDemo() ? Promise.resolve(null) : api('/sector?symbol=' + encodeURIComponent(symbol)).catch(() => null)]);
       const fx = await fxRate(d.currency);
       const a = Analys.analyze(d, idx, { cash: settings.cash, riskPct: settings.riskPct, fx, events, sector: sector && sector.name ? sector : null, mode: settings.mode });
-      current = { symbol, name: d.name || name || symbol, currency: d.currency || 'SEK', fx, a, d, idx, sector: sectors[symbol] || '' };
+      try { sessionStorage.setItem('lastSym', JSON.stringify([symbol, name || symbol])); } catch (e) { }
+    current = { symbol, name: d.name || name || symbol, currency: d.currency || 'SEK', fx, a, d, idx, sector: sectors[symbol] || '' };
       const w = store.get('watch', []); const wi = w.find(x => x.symbol === symbol);
       if (wi) { wi.light = a.verdict.light; wi.risk = a.risk.score; wi.at = today(); store.set('watch', w); }
       render();
@@ -485,17 +486,25 @@
     el.addEventListener('keydown', e => { if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') renderHero(null, e.key === 'ArrowRight' ? 1 : -1); });
   })();
 
-  /* ---------- Dra ner för att uppdatera ---------- */
+  /* ---------- Dra ner för att uppdatera: hämtar nya kurser och stannar på samma sida ---------- */
+  async function refreshView() {
+    const v = ((document.querySelector('.view:not([hidden])') || {}).id || '').slice(2);
+    memo.clear();
+    if (v === 'idag') { heroSym = null; for (const k in heroCache) delete heroCache[k]; idagAt = 0; await renderIdag(true); }
+    else if (v === 'analys' && current) { const y = scrollY; await analyse(current.symbol, current.name); scrollTo(0, y); }
+    else if (v === 'journal') { renderJournal(); renderPortfolio(); renderKpi(); await new Promise(r => setTimeout(r, 600)); }
+    else { if (v === 'bevakning') renderWatch(); await new Promise(r => setTimeout(r, 400)); }
+  }
   (() => {
     const ind = $('ptr'); let y0 = null, dy = 0;
-    addEventListener('touchstart', e => { y0 = !$('v-idag').hidden && scrollY <= 0 && !document.querySelector('dialog[open]') ? e.touches[0].clientY : null; dy = 0; }, { passive: true });
+    addEventListener('touchstart', e => { y0 = scrollY <= 0 && !document.querySelector('dialog[open]') && !e.target.closest('#dragzone,input[type=range],.fig') ? e.touches[0].clientY : null; dy = 0; }, { passive: true });
     addEventListener('touchmove', e => {
       if (y0 == null) return; dy = Math.max(0, e.touches[0].clientY - y0);
       ind.style.transform = `translate(-50%, ${Math.min(dy, 110) * 0.6 - 50}px) rotate(${dy * 3}deg)`; ind.classList.toggle('go', dy > 80);
     }, { passive: true });
     addEventListener('touchend', async () => {
       if (y0 == null) return; y0 = null;
-      if (dy > 80) { buzz(15); ind.classList.add('spin'); heroSym = null; for (const k in heroCache) delete heroCache[k]; try { await renderIdag(true); } catch (e) { } ind.classList.remove('spin'); }
+      if (dy > 80) { buzz(15); ind.classList.add('spin'); try { await refreshView(); } catch (e) { } ind.classList.remove('spin'); }
       ind.style.transform = ''; ind.classList.remove('go');
     });
   })();
@@ -932,7 +941,11 @@
   /* Djuplänk: ?s=VOLV-B.ST */
   const qs = new URLSearchParams(location.search).get('s');
   if (qs) analyse(qs, qs);
-  else { const h = location.hash.slice(1); show(['analys', 'bevakning', 'journal', 'installningar'].includes(h) ? h : 'idag'); }
+  else {
+    const h = location.hash.slice(1); let last = null; try { last = JSON.parse(sessionStorage.getItem('lastSym')); } catch (e) { }
+    if (h === 'analys' && last) analyse(last[0], last[1]);
+    else show(['analys', 'bevakning', 'journal', 'installningar'].includes(h) ? h : 'idag');
+  }
 
   /* Offline-stöd */
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => { });
