@@ -49,7 +49,8 @@ export async function gemini(env, prompt, maxTokens = 4096) {
   const j = await r.json();
   const txt = ((((j.candidates || [])[0] || {}).content || {}).parts || []).map(p => p.text || '').join('');
   const clean = txt.replace(/^```(?:json)?\s*|\s*```$/g, '').trim();
-  return JSON.parse(clean);
+  const fin = ((j.candidates || [])[0] || {}).finishReason;
+  try { return JSON.parse(clean); } catch (e) { throw new Error(`Ofullständigt svar från ${model} (${fin || 'okänt'}): ${e.message}`); }
 }
 
 const ROLE = 'Du hjälper en svensk nybörjare som swingtradar aktier (håller i några veckor). Skriv enkel, konkret svenska utan facktermer. Ge aldrig köp- eller säljråd.';
@@ -70,7 +71,7 @@ Här är ${items.length} pressmeddelanden från bolag på Stockholmsbörsen. Fö
 Svara med JSON: {"<id>": {"sum": "...", "dir": 0, "level": 1, "why": "...", "themes": [], "cat": null}, ...}
 
 ${body}`;
-  return gemini(env, prompt, 4096);
+  return gemini(env, prompt, 16384);
 }
 
 /* 2) Teman per bolag: [{s, n, sec}] -> {sym: [[tema, 1=direkt|0=indirekt], ...]} */
@@ -85,7 +86,7 @@ Högst 4 teman per bolag, de tydligaste först. Om du inte känner till bolaget 
 Svara med JSON: {"<symbol>": [{"t": "AI", "k": "d"}, ...], ...}
 
 ${list.map(x => `${x.s} | ${x.n}${x.sec ? ' | ' + x.sec : ''}`).join('\n')}`;
-  const res = await gemini(env, prompt, 8192);
+  const res = await gemini(env, prompt, 16384);
   const out = {};
   for (const x of list) {
     const arr = Array.isArray(res[x.s]) ? res[x.s] : [];
@@ -110,6 +111,6 @@ Hitta inte på något som inte står i rubrikerna.
 Svara med JSON: {"themes": [{"t": "...", "heat": 2, "dir": 1, "why": "..."}]}
 
 ${headlines.slice(0, 120).map(h => '- ' + h).join('\n')}`;
-  const res = await gemini(env, prompt, 2048);
+  const res = await gemini(env, prompt, 8192);
   return (res.themes || []).filter(x => THEMES.includes(x.t)).slice(0, 4).map(x => ({ t: x.t, heat: Math.max(1, Math.min(3, +x.heat || 1)), dir: Math.sign(+x.dir || 0), why: String(x.why || '').slice(0, 300) }));
 }
