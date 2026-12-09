@@ -59,7 +59,7 @@
   const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   function show(v) {
     const cur = (document.querySelector('.view:not([hidden])') || {}).id;
-    if (document.startViewTransition && !calm() && cur && cur !== 'v-' + v) { document.startViewTransition(() => showNow(v)); return; }
+    if (document.startViewTransition && !calm() && cur && cur !== 'v-' + v) { try { const vt = document.startViewTransition(() => showNow(v)); vt.ready.catch(() => { }); vt.finished.catch(() => { }); } catch (e) { showNow(v); } return; }
     showNow(v);
   }
   function showNow(v) {
@@ -112,7 +112,7 @@
     current = { symbol, name: d.name || name || symbol, currency: d.currency || 'SEK', fx, a, d, idx, sector: sectors[symbol] || '' };
       const w = store.get('watch', []); const wi = w.find(x => x.symbol === symbol);
       if (wi) { wi.light = a.verdict.light; wi.risk = a.risk.score; wi.at = today(); store.set('watch', w); }
-      render();
+      render(); renderCats();
     } catch (e) {
       $('out').innerHTML = `<div class="card err"><h3>Det gick inte att analysera ${esc(name || symbol)}</h3><p class="small" style="margin:0">${esc(e.message)}</p>${isDemo() ? '' : '<p class="small mut" style="margin:8px 0 0">Kontrollera Worker-adressen under Inställningar.</p>'}</div>`;
     }
@@ -152,6 +152,7 @@
         <div class="say">${say}</div>
         <div id="newsWarn" class="say" hidden></div>
         ${(a.warnings || []).map(w => `<div class="say"><span class="lvl l2">Obs</span> ${esc(w)}</div>`).join('')}
+        <div id="catBox"></div>
         <div class="actions"><button id="watchBtn">${inWatch ? 'Sluta bevaka' : 'Bevaka'}</button><button class="pri" id="journalBtn">Jag har köpt</button></div>
       </div>
 
@@ -441,6 +442,31 @@
     renderThemes(m); renderHero(m); renderKpi();
   }
 
+  /* ---------- Kommande händelser som AI:n hittat i pressmeddelanden ---------- */
+  let catsCache = null;
+  async function getCats() {
+    if (isDemo()) return { 'DEMO-A': [{ what: 'Påhittat exempel: kommunen beslutar om ett stort bygguppdrag', when: '2027-01-15', ifYes: 'Ordern motsvarar en stor del av årsomsättningen, så kursen kan stiga.', ifNo: 'Kursen kan falla tillbaka om förväntningarna redan är inprisade.', link: '#', title: 'Exempel', at: Date.now() }] };
+    if (catsCache && Date.now() - catsCache.at < 10 * 60e3) return catsCache.data;
+    try { catsCache = { at: Date.now(), data: await api('/cats') }; } catch (e) { catsCache = { at: Date.now(), data: {} }; }
+    return catsCache.data;
+  }
+  const catTime = w => { if (!w) return null; let m = w.match(/^(\d{4})-(\d{2})-(\d{2})$/); if (m) return Date.UTC(+m[1], +m[2] - 1, +m[3]); m = w.match(/^(\d{4})-Q([1-4])$/i); if (m) return Date.UTC(+m[1], +m[2] * 3, 0); m = w.match(/^(\d{4})-(\d{2})$/); if (m) return Date.UTC(+m[1], +m[2], 0); return null; };
+  const catWhen = w => { if (!w) return 'Inget datum angivet'; let m = w.match(/^(\d{4})-Q([1-4])$/i); if (m) return `Kvartal ${m[2]} ${m[1]}`; m = w.match(/^(\d{4})-(\d{2})$/); if (m) return new Date(Date.UTC(+m[1], +m[2] - 1, 15)).toLocaleDateString('sv-SE', { month: 'long', year: 'numeric' }); const t = catTime(w); return t ? new Date(t).toLocaleDateString('sv-SE', { day: 'numeric', month: 'long', year: 'numeric' }) : w; };
+  async function renderCats() {
+    const box = $('catBox'); if (!box || !current) return;
+    const list = (await getCats())[current.symbol] || []; if (!list.length) { box.innerHTML = ''; return; }
+    const a = current.a, holdEnd = Date.now() + a.hold.max * 1.45 * 86400e3;
+    box.innerHTML = list.map(c => {
+      const t = catTime(c.when), days = t ? Math.round((t - Date.now()) / 86400e3) : null;
+      const fit = t == null ? 'Datumet är inte känt, så det går inte att säga om det hinner hända medan du äger aktien.'
+        : t <= holdEnd ? `Det ligger inom din planerade hålltid (${days <= 0 ? 'snart' : 'om ca ' + days + ' dagar'}). Då är det ett chansartat läge: kursen kan hoppa kraftigt åt båda hållen, och stop loss skyddar inte mot ett hopp. Överväg halv risk, eller att vänta tills beskedet har kommit.`
+        : `Det ligger efter din planerade säljtid (om ca ${days} dagar). Förväntningarna kan ge stöd åt kursen redan innan, men räkna inte med själva beskedet i din plan.`;
+      return `<div class="say cat"><span class="lvl l2">Kommande händelse</span> <b>${esc(c.what)}</b> <span class="mut">· ${esc(catWhen(c.when))}</span>
+        ${c.ifYes ? `<div><span class="up">Om det går bra:</span> ${esc(c.ifYes)}</div>` : ''}${c.ifNo ? `<div><span class="dn">Om inte:</span> ${esc(c.ifNo)}</div>` : ''}
+        <div class="mut">${fit}</div>${c.link && c.link !== '#' ? `<a href="${esc(c.link)}" target="_blank" rel="noopener" class="small">Källa: pressmeddelandet</a>` : ''}</div>`;
+    }).join('');
+  }
+
   /* ---------- Heta teman: vad som rör sig i nyheterna och vilka aktier som har koppling ---------- */
   const openThemes = new Set();
   function renderThemes(m) {
@@ -488,6 +514,7 @@
       const okN = a.checks.filter(c => c.ok).length, buy = a.verdict.light === 'gron';
       const c = d.c.filter(x => x != null).slice(-60), lo = Math.min(...c, a.stop), hi = Math.max(...c, a.target), Y = v => 64 - (v - lo) / ((hi - lo) || 1) * 60, X = i => i / (c.length - 1) * 300;
       const gain = a.position.shares * (a.target - a.price) * (fx || 1);
+      const heroCat = ((await getCats())[pick.sym] || [])[0];
       const hTxt = a.hold.max < 10 ? `${a.hold.min}–${a.hold.max} d` : `${Math.max(1, Math.round(a.hold.min / 5))}–${Math.max(2, Math.round(a.hold.max / 5))} v`;
       el.innerHTML = `<div class="k" style="display:flex;justify-content:space-between;align-items:center"><span>${buy ? 'Dagens chans' : 'Närmast ett köpläge'}</span>${dots}</div>
         <div class="nm"><b>${esc(pick.name.replace(/ \(publ\)| AB$|Aktiebolaget /g, ''))}</b><span class="num">${nf(a.price)} kr</span></div>
@@ -496,6 +523,7 @@
           <div><span>Möjlig vinst</span><b class="num gold">+${kr(gain)}</b><small class="num">+${nf((a.target / a.price - 1) * 100, 1)} %</small></div>
           <div><span>Max förlust</span><b class="num">${kr(a.position.maxLoss)}</b><small>om stop nås</small></div>
           <div><span>Tid</span><b class="num">${hTxt}</b><small>till målet</small></div></div>
+        ${heroCat ? `<p class="hsay" style="color:var(--gold)">Kommande händelse: ${esc(heroCat.what)} (${esc(catWhen(heroCat.when))}).</p>` : ''}
         <p class="hsay">${buy ? `Köp ${a.position.shares} st för ${kr(a.position.value)}. Når den målet tjänar du ca ${kr(gain)}, och resten kan ge mer.` : `Blir den ett köpläge kan ${a.position.shares} st för ${kr(a.position.value)} ge ca ${kr(gain)}.`}</p>
         <div class="ch">${buy ? `<span class="gold">${a.verdict.half ? 'Nästan köpläge' : a.setup === 'utbrott' ? 'Utbrott' : 'Köpläge'}</span>${a.verdict.half ? '<span>Halv risk</span>' : ''}` : '<span>Bevaka</span>'}<span>${okN} av ${a.checks.length} villkor</span></div>
         <button id="heroBtn">${buy ? 'Se planen' : 'Se vad som saknas'}</button>${heroPicks.length > 1 && !store.get('swiped') ? '<p class="small" style="text-align:center;margin-top:8px">Svep åt sidan för fler förslag</p>' : ''}`;

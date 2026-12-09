@@ -137,6 +137,8 @@ export default {
         if (!/^[\^A-Za-z0-9.\-=]{1,20}$/.test(symbol)) return json({ error: 'Ogiltig symbol' }, 400);
         const ev = await getEvents(env, symbol);
         res = json(ev, 200, ev.ok ? 43200 : 600);
+      } else if (url.pathname === '/cats') {
+        res = json((await env.DB.get('cats', 'json')) || {}, 200, 300);
       } else if (url.pathname === '/status') {
         const [meta, tmap, hot, model, U] = await Promise.all([getMeta(env), env.DB.get('tmap', 'json'), env.DB.get('hot', 'json'), env.DB.get('aiModel', 'json'), getUni(env)]);
         const { prSeen, bad, ...m } = meta;
@@ -685,7 +687,7 @@ async function pressNews(env, comps, meta) {
   }
   const pri = { 'affär': 0, 'bevakning': 1, 'screener': 2 };
   queue.sort((a, b) => pri[a.kind] - pri[b.kind] || b.time - a.time);
-  const items = [];
+  const items = [], cats = [];
   const toItem = (r, d) => ({ id: r.id, title: r.title, link: r.link, source: 'Pressmeddelande', time: r.time, company: r.company, symbol: r.symbol, kind: r.kind,
     level: d.level, levelTxt: LEVEL_TXT[d.level], rule: 'pressmeddelande', dir: d.dir || 0, why: d.why || '', summary: d.sum || '', themes: d.themes || [] });
   const fallback = r => { const c = classify({ title: r.title }, [{ key: shortName(r.company), name: r.company, symbol: r.symbol, kind: r.kind }]); return { level: c ? Math.max(1, c.level) : 1, dir: c ? c.dir : 0, why: c ? c.why : '' }; };
@@ -697,6 +699,7 @@ async function pressNews(env, comps, meta) {
       try { dig = await digestReleases(env, take.map((r, i) => ({ id: r.id, company: r.company, title: r.title, text: texts[i] || r.title }))); } catch (e) { dig = null; meta.aiErr = e.message; }
       for (const r of take) {
         const d = dig && dig[r.id];
+        if (d && d.cat && d.cat.what) cats.push({ sym: r.symbol, company: r.company, what: String(d.cat.what).slice(0, 200), when: d.cat.when ? String(d.cat.when).slice(0, 10) : null, ifYes: String(d.cat.ifYes || '').slice(0, 250), ifNo: String(d.cat.ifNo || '').slice(0, 250), link: r.link, title: r.title, at: r.time });
         if (d) items.push(toItem(r, { level: Math.max(1, Math.min(3, +d.level || 1)), dir: Math.sign(+d.dir || 0), why: String(d.why || '').slice(0, 300), sum: String(d.sum || '').slice(0, 600), themes: (d.themes || []).filter(t => THEMES.includes(t)) }));
         else items.push(toItem(r, fallback(r)));
         seen.add(r.did);
@@ -705,7 +708,30 @@ async function pressNews(env, comps, meta) {
   } else {
     for (const r of queue) { items.push(toItem(r, fallback(r))); seen.add(r.did); }
   }
+  if (cats.length) await saveCats(env, cats);
   return { items, seen: [...seen] };
+}
+
+/* ---------- Kommande händelser (katalysatorer) som AI:n hittat i pressmeddelanden ---------- */
+function catDate(w) {
+  if (!w) return null;
+  let m = w.match(/^(\d{4})-(\d{2})-(\d{2})$/); if (m) return Date.UTC(+m[1], +m[2] - 1, +m[3]);
+  m = w.match(/^(\d{4})-Q([1-4])$/i); if (m) return Date.UTC(+m[1], +m[2] * 3, 0);
+  m = w.match(/^(\d{4})-(\d{2})$/); if (m) return Date.UTC(+m[1], +m[2], 0);
+  m = w.match(/^(\d{4})$/); if (m) return Date.UTC(+m[1], 11, 31);
+  return null;
+}
+async function saveCats(env, add) {
+  const all = (await env.DB.get('cats', 'json')) || {};
+  for (const c of add) {
+    const arr = all[c.sym] = (all[c.sym] || []).filter(x => x.what.toLowerCase() !== c.what.toLowerCase());
+    arr.unshift(c);
+  }
+  for (const k of Object.keys(all)) {
+    all[k] = all[k].filter(x => { const d = catDate(x.when); return d ? d > Date.now() - 7 * 86400e3 : Date.now() - x.at < 120 * 86400e3; }).slice(0, 4);
+    if (!all[k].length) delete all[k];
+  }
+  await env.DB.put('cats', JSON.stringify(all));
 }
 
 /* ---------- Teman: vilka bolag hör till vilket tema, och vilka teman är heta ---------- */
