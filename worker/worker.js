@@ -326,14 +326,20 @@ async function intraday(env, force) {
     // Morgonbrevet går ut mellan 08:15 och 09:00 på vardagar
     if (!['Sat', 'Sun'].includes(now.weekday) && now.mins >= 8 * 60 + 15 && now.mins < 9 * 60) return morning(env, false);
     // Utanför börstid: gör klart en hel skanning av alla aktier om den senaste är äldre än 6 timmar
+    // Natt (22–07) och helg: ingenting händer, kurserna står still ändå
+    const weekend = ['Sat', 'Sun'].includes(now.weekday);
+    if (now.mins >= 22 * 60 || now.mins < 7 * 60) return { skipped: 'Natt' };
     const meta = await getMeta(env);
-    if (Date.now() - (meta.newsAt || 0) > 30 * 60e3 && now.mins >= 7 * 60 && now.mins < 22 * 60) await scanNews(env, null, false);
-    if (!meta.lastFull || Date.now() - meta.lastFull > 6 * 3600e3) return screenBatch(env, null, false, 36);
-    // Fyll på branscher för aktier som saknar det (40 per körning)
+    if (Date.now() - (meta.newsAt || 0) > 30 * 60e3) await scanNews(env, null, false);
+    if (weekend) return { skipped: 'Helg' };
+    // En hel skanning av alla aktier efter stängning, en gång per vardag
+    const after = now.mins >= 17 * 60 + 40, day = today();
+    if (after && (meta.sweepDay !== day || (meta.sweepN || 0) < UNIVERSE.length)) return screenBatch(env, null, false, 36, { sweep: true });
+    // Fyll på branscher för aktier som saknar det (40 per körning). Aktier utan bransch markeras så de inte provas om
     const secMap = (await env.DB.get('sectors', 'json')) || {};
-    const missing = UNIVERSE.filter(s => secMap[s] === undefined).slice(0, 40);
+    const missing = after ? UNIVERSE.filter(s => secMap[s] === undefined).slice(0, 40) : [];
     if (missing.length) {
-      for (const sym of missing) { const sec = await getSector(env, sym); if (sec !== null) secMap[sym] = sec; }
+      for (const sym of missing) { const sec = await getSector(env, sym); secMap[sym] = sec; }
       await env.DB.put('sectors', JSON.stringify(secMap));
       return { sectorsFilled: missing.length };
     }
@@ -363,7 +369,7 @@ async function intraday(env, force) {
 
 /* ---------- Screener: skannar universumet i omgångar om 20 aktier ---------- */
 const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Stockholm' });
-async function screenBatch(env, state, force, size = 40) {
+async function screenBatch(env, state, force, size = 40, opt = {}) {
   state = state || await env.DB.get('state', 'json');
   const now = stockholmNow();
   const dayFraction = now.open ? Math.min(1, Math.max(0.1, (now.mins - 9 * 60) / 510)) : 1;
@@ -375,7 +381,7 @@ async function screenBatch(env, state, force, size = 40) {
   let idx = null; try { idx = await chart(INDEX, '3y'); } catch (e) { }
   const bad = meta.bad || {};
   // Heta aktier först: de som är i köpläge eller nära (Bevaka med minst 3 poäng) kollas varje körning
-  const hot = force ? [] : Object.entries(scr.items || {})
+  const hot = force || opt.sweep ? [] : Object.entries(scr.items || {})
     .filter(([sym, x]) => UNIVERSE.includes(sym) && (x.light === 'gron' || (x.light === 'gul' && x.score >= 3)) && Date.now() - Date.parse(x.at) < 2 * 86400e3)
     .sort((a, b) => b[1].score - a[1].score).slice(0, Math.floor(size / 2)).map(([sym]) => sym);
   const batch = [...hot]; let k = 0, step = 0;
@@ -416,7 +422,8 @@ async function screenBatch(env, state, force, size = 40) {
   scr.updatedAt = new Date().toISOString();
   await env.DB.put('screen', JSON.stringify(scr));
   // Markör, helskanning och saknade symboler i en enda skrivning (gratisnivån tillåter 1 000 skrivningar per dygn)
-  await patchMeta(env, { bad, screenCursor: (cursor + step) % UNIVERSE.length, ...(cursor + step >= UNIVERSE.length ? { lastFull: Date.now() } : {}) });
+  const sw = opt.sweep ? { sweepDay: today(), sweepN: (meta.sweepDay === today() ? meta.sweepN || 0 : 0) + step } : {};
+  await patchMeta(env, { bad, screenCursor: (cursor + step) % UNIVERSE.length, ...sw });
   if (JSON.stringify(daily) !== daily0) await env.DB.put('daily', JSON.stringify(daily));
   return { screened: batch.length, hot: hot.length, sent };
 }
