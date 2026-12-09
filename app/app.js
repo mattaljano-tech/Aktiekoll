@@ -395,7 +395,9 @@
     const names = [['^OMX', 'OMXS30'], ['^GSPC', 'S&P 500 (USA)'], ['^IXIC', 'Nasdaq (USA)'], ['^GDAXI', 'DAX (Tyskland)'], ['^N225', 'Nikkei (Japan)'], ['USDSEK=X', 'Dollar i kronor']];
     const indices = names.map(([symbol, name], i) => { const d = Analys.demoSeries(40 + i, 0.0004), c = d.c, n = c.length; return { symbol, name, price: c[n - 1], chg1d: c[n - 1] / c[n - 2] - 1, spark: c.slice(-30) }; });
     const cands = DEMO.map(x => ({ sym: x.symbol, name: x.name, ...Analys.screen(Analys.demoSeries(x.seed, x.drift), Analys.demoSeries(99, 0.0004), { dayFraction: 0.6, mode: settings.mode }) })).sort((a, b) => b.score - a.score).filter(c => c.score >= 2);
-    return { buys: cands.filter(c => c.light === 'gron'), indices, summary: 'Demoläge: påhittade siffror. Koppla Workern under Inställningar för riktig marknadsdata och nyheter.', candidates: cands, up: [...cands].sort((a, b) => b.chg1d - a.chg1d).slice(0, 3), down: [...cands].sort((a, b) => a.chg1d - b.chg1d).slice(0, 3), screenedCount: cands.length };
+    const themes = { at: Date.now() - 3600e3, items: [{ t: 'AI', heat: 3, dir: 1, why: 'Påhittat exempel: ett stort techbolag i USA rapporterade rekordefterfrågan på AI-chip, och flera analytiker höjde sina prognoser.', count: cands.length, stocks: cands.map((c, i) => ({ sym: c.sym, name: c.name, direct: i % 2 === 0, light: c.light, score: c.score, price: c.price })) }] };
+    const newListings = [{ sym: 'DEMO-NY', name: 'Demo Nyföretag AB', first: Date.now() - 40 * 86400e3, turnover: 3.2e6, price: 23.4 }];
+    return { themes, newListings, buys: cands.filter(c => c.light === 'gron'), indices, summary: 'Demoläge: påhittade siffror. Koppla Workern under Inställningar för riktig marknadsdata och nyheter.', candidates: cands, up: [...cands].sort((a, b) => b.chg1d - a.chg1d).slice(0, 3), down: [...cands].sort((a, b) => a.chg1d - b.chg1d).slice(0, 3), screenedCount: cands.length };
   }
   let idagAt = 0, cFilter = 'alla', lastMarket = null;
   const maxPrice = () => settings.cash < 5000 ? settings.cash : settings.cash * 0.15;
@@ -421,6 +423,12 @@
     $('cCount').textContent = isDemo() ? '' : `Skannat ${(m.all || []).length || m.screenedCount} av ${m.universeCount || '–'} aktier${m.screenUpdatedAt ? ', senast ' + ago(Date.parse(m.screenUpdatedAt)) : ''}. ${(m.buys || []).length} i köpläge just nu.`;
     lastMarket = m;
     const f = cFilter;
+    if (f === 'nya') {
+      const nl = m.newListings || [];
+      $('cLimit').textContent = 'Nya aktier kan inte bli köpläge de första 10 månaderna, eftersom reglerna behöver 200 dagars kurshistorik. De visas här så att du kan bevaka dem.';
+      $('mCand').innerHTML = nl.length ? nl.map(c => `<li><button data-s="${esc(c.sym)}" data-n="${esc(c.name)}"><span class="nmr">${esc(c.name.replace(/ \(publ\)| AB$|Aktiebolaget /g, ''))}</span><span class="rt num">${c.price ? `<b style="font-weight:600">${nf(c.price)}</b>` : ''}</span><span class="chips"><span class="chip">Noterad ${new Date(c.first).toLocaleDateString('sv-SE', { day: 'numeric', month: 'short', year: 'numeric' })}</span><span class="chip">omsätter ca ${nf(c.turnover / 1e6, 1)} Mkr/dag</span></span></button></li>`).join('') : '<li class="mut small">Inga nya noteringar det senaste året, eller så har börslistan inte hämtats än.</li>';
+      renderThemes(m); renderHero(m); renderKpi(); return;
+    }
     let cands = f === 'kop' ? (m.buys || m.candidates.filter(c => c.light === 'gron')) : f === 'allt' ? (m.all || m.candidates || []) : (m.candidates || []);
     const maxP = maxPrice(), before = cands.length;
     cands = cands.filter(c => c.price <= maxP);
@@ -430,8 +438,28 @@
       : `<li class="mut small">${f === 'kop' ? 'Inga aktier i din prisklass har grönt köpläge just nu. Det är normalt: reglerna är strikta, och då är det rätt att vänta.' : isDemo() ? '' : 'Inget sticker ut just nu, eller så har screenern inte hunnit skanna än. Den går igenom 20 aktier var 15:e minut under börsdagen.'}</li>`;
     const mv = arr => (arr || []).map(x => `<li><button data-s="${esc(x.sym)}" data-n="${esc(x.name)}">${esc(x.name)}</button><span class="num ${x.chg1d >= 0 ? 'up' : 'dn'}">${x.chg1d >= 0 ? '+' : ''}${nf(x.chg1d * 100, 1)} %</span></li>`).join('') || '<li class="mut">–</li>';
     $('mUp').innerHTML = mv(m.up); $('mDn').innerHTML = mv(m.down);
-    renderHero(m); renderKpi();
+    renderThemes(m); renderHero(m); renderKpi();
   }
+
+  /* ---------- Heta teman: vad som rör sig i nyheterna och vilka aktier som har koppling ---------- */
+  const openThemes = new Set();
+  function renderThemes(m) {
+    const box = $('themeCard'), t = (m.themes && m.themes.items) || [];
+    box.hidden = !t.length; if (!t.length) return;
+    const maxP = maxPrice();
+    const lab = { gron: 'Köpläge', gul: 'Bevaka', rod: 'Avstå' };
+    box.innerHTML = `<h3>Heta teman</h3><p class="small mut" style="margin:-6px 0 8px">Vad nyheterna handlar om just nu${m.themes.at ? ', ' + ago(m.themes.at) : ''}, och aktier med koppling. Kopplingen är gjord av AI och kan vara fel.</p>` + t.map(x => {
+      const all = x.stocks || [], fit = all.filter(s => s.price <= maxP), list = openThemes.has(x.t) ? all : fit.slice(0, 4);
+      return `<div class="theme"><div class="thead"><b>${esc(x.t)}</b><span class="heat" aria-label="Hetta ${x.heat} av 3">${'<i></i>'.repeat(x.heat)}${'<i class="off"></i>'.repeat(3 - x.heat)}</span><span class="small ${x.dir > 0 ? 'up' : x.dir < 0 ? 'dn' : 'mut'}">${x.dir > 0 ? 'Positivt' : x.dir < 0 ? 'Negativt' : 'Blandat'}</span></div>
+        <p class="small" style="margin:4px 0 6px">${esc(x.why)}</p>
+        <ul class="cand">${list.map(s => `<li><button data-s="${esc(s.sym)}" data-n="${esc(s.name)}"><span class="nmr">${esc(s.name.replace(/ \(publ\)| AB$|Aktiebolaget /g, ''))}</span><span class="rt num"><b style="font-weight:600">${nf(s.price)}</b></span><span class="chips"><span class="badge ${s.light}">${lab[s.light] || '–'}</span><span class="chip">${s.direct ? 'Direkt koppling' : 'Indirekt koppling'}</span>${s.price > maxP ? '<span class="chip">över din prisgräns</span>' : ''}</span></button></li>`).join('') || '<li class="small mut">Ingen aktie med koppling ryms i din prisgräns just nu.</li>'}</ul>
+        ${all.length > list.length || openThemes.has(x.t) ? `<button class="linkbtn" data-t="${esc(x.t)}">${openThemes.has(x.t) ? 'Visa färre' : `Visa alla ${x.count} med koppling`}</button>` : ''}</div>`;
+    }).join('');
+  }
+  $('themeCard').addEventListener('click', e => {
+    const t = e.target.closest('[data-t]'); if (t) { openThemes.has(t.dataset.t) ? openThemes.delete(t.dataset.t) : openThemes.add(t.dataset.t); buzz(5); renderThemes(lastMarket); return; }
+    const b = e.target.closest('[data-s]'); if (b) analyse(b.dataset.s, b.dataset.n);
+  });
 
   /* ---------- Dagens chans ---------- */
   let heroSym = null, heroPicks = [], heroI = 0;
@@ -920,19 +948,20 @@
     $('tabBadge').hidden = !unseen.length; $('tabBadge').textContent = unseen.length > 9 ? '9+' : unseen.length;
     const show = unseen.length ? unseen : [];
     $('newsCard').hidden = !show.length;
-    if (show.length) $('newsCard').innerHTML = `<h3>Viktigt just nu</h3>${show.slice(0, 5).map(a => `<div class="nitem"><div class="small mut"><span class="lvl l${a.level}">${esc(a.levelTxt)}</span>${esc(a.company || 'Börsen')} · ${esc(a.source || '')} · ${ago(a.time)}</div><a href="${esc(a.link)}" target="_blank" rel="noopener">${esc(a.title)}</a><div class="why"><b>Varför det spelar roll:</b> ${esc(a.why)}</div></div>`).join('')}<button id="newsRead" style="width:100%;margin-top:10px">Markera som läst</button>`;
+    if (show.length) $('newsCard').innerHTML = `<h3>Viktigt just nu</h3>${show.slice(0, 5).map(a => `<div class="nitem"><div class="small mut"><span class="lvl l${a.level}">${esc(a.levelTxt)}</span>${esc(a.company || 'Börsen')} · ${esc(a.source || '')} · ${ago(a.time)}</div><a href="${esc(a.link)}" target="_blank" rel="noopener">${esc(a.title)}</a>${a.summary ? `<p class="nsum">${esc(a.summary)}</p>` : ''}${a.why ? `<div class="why"><b>Varför det spelar roll:</b> ${esc(a.why)}</div>` : ''}${a.symbol ? `<button class="linkbtn" data-s="${esc(a.symbol)}" data-n="${esc(a.company || a.symbol)}">Analysera ${esc((a.company || '').replace(/ AB.*$| \(publ\)/g, '') || 'aktien')}</button>` : ''}</div>`).join('')}<button id="newsRead" style="width:100%;margin-top:10px">Markera som läst</button>`;
     if (show.length) $('newsRead').addEventListener('click', () => { store.set('seenNews', [...new Set([...seen, ...alerts.map(a => a.id)])].slice(-300)); renderAlerts(); });
     // Mycket viktigt som du inte sett: poppa upp
     const popped = new Set(store.get('poppedNews', []));
     const big = unseen.find(a => a.level >= 3 && !popped.has(a.id));
     if (big && !$('newsDlg').open) {
-      $('newsDlgIn').innerHTML = `<div class="small mut"><span class="lvl l3">${esc(big.levelTxt)}</span>${esc(big.company || 'Börsen')}</div><h3 style="margin:8px 0">${esc(big.title)}</h3><div class="why" style="font-size:15px;padding:10px 12px;border-radius:12px;background:var(--zone)"><b>Varför det spelar roll:</b> ${esc(big.why)}</div>`;
-      $('newsDlgLink').href = big.link;
+      $('newsDlgIn').innerHTML = `<div class="small mut"><span class="lvl l3">${esc(big.levelTxt)}</span>${esc(big.company || 'Börsen')}</div><h3 style="margin:8px 0">${esc(big.title)}</h3>${big.summary ? `<p style="margin:0 0 10px">${esc(big.summary)}</p>` : ''}${big.why ? `<div class="why" style="font-size:15px;padding-left:12px;border-left:2px solid var(--line)"><b>Varför det spelar roll:</b> ${esc(big.why)}</div>` : ''}`;
+      $('newsDlgLink').href = big.link; $('newsDlgLink').textContent = big.source === 'Pressmeddelande' ? 'Läs pressmeddelandet' : 'Läs nyheten';
       store.set('poppedNews', [...popped, big.id].slice(-200));
       try { $('newsDlg').showModal(); } catch (e) { }
     }
   }
   $('newsDlgClose').addEventListener('click', () => $('newsDlg').close());
+  $('newsCard').addEventListener('click', e => { const b = e.target.closest('.linkbtn'); if (b) analyse(b.dataset.s, b.dataset.n); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) loadAlerts(); });
 
   function demoTag() { $('demoTag').hidden = !isDemo(); }

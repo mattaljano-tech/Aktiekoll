@@ -134,6 +134,11 @@ details.more>.in{padding:0 0 24px}
 .lab{display:block;margin:10px 0 4px}.lab span{display:flex;justify-content:space-between;font-size:14px;color:var(--mut)}.lab b{color:var(--ink)}
 .lab input{width:100%;accent-color:var(--brand);min-height:30px;border:0;padding:0;background:none;touch-action:pan-y}
 .labts{display:grid;gap:8px;margin:12px 0 4px}.labt{display:flex;gap:10px;align-items:center;font-size:14px;cursor:pointer}.labt input{width:20px;height:20px;min-height:0;accent-color:var(--brand)}
+.theme{padding:12px 0;border-top:1px solid var(--line)}.theme:first-of-type{border-top:0}
+.thead{display:flex;align-items:center;gap:10px}.thead b{font-size:16px;font-weight:600}
+.heat{display:inline-flex;gap:3px}.heat i{width:6px;height:14px;border-radius:2px;background:var(--gold)}.heat i.off{background:var(--line)}
+.linkbtn{background:none;border:0;padding:6px 0;min-height:36px;color:var(--brandt);font-weight:600;font-size:14px}
+.nsum{margin:6px 0 0;font-size:14px;line-height:1.5}
 .labout{transition:opacity .15s;position:sticky;top:0;background:var(--bg);z-index:1;padding-top:4px}
 .labbar{height:10px;border-radius:5px;background:var(--line);position:relative;overflow:hidden}.labbar i{position:absolute;top:0;bottom:0;transition:width .25s}
 .labrow{display:grid;grid-template-columns:100px 1fr 56px;gap:8px;align-items:center;font-size:13px}.labrow b{text-align:right}
@@ -202,7 +207,7 @@ dialog::backdrop{background:rgba(12,12,14,.5)}
 .modes input{width:20px;height:20px;min-height:0;flex:none;margin-top:2px;accent-color:var(--brand)}
 .modes small{display:block;color:var(--mut);font-size:13px;font-weight:500}
 .modes label:has(input:checked){border-color:var(--brandt);background:var(--raise)}
-.seg,.btv{display:flex;gap:20px;border-bottom:1px solid var(--line);margin-bottom:8px}
+.seg,.btv{display:flex;gap:20px;overflow-x:auto;scrollbar-width:none;border-bottom:1px solid var(--line);margin-bottom:8px}
 .seg button,.btv button{flex:none;min-height:40px;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;background:none;border-radius:0;font-size:14px;font-weight:500;padding:0;color:var(--mut)}
 .seg button[aria-pressed=true],.btv button[aria-pressed=true]{color:var(--ink);font-weight:600;border-bottom-color:var(--brandt)}
 .movers{display:grid;grid-template-columns:1fr 1fr;gap:14px}
@@ -237,11 +242,12 @@ dialog::backdrop{background:rgba(12,12,14,.5)}
     <div class="hero" id="hero" tabindex="0"><div class="k">Dagens chans</div><p>Letar efter dagens bästa läge …</p></div>
     <div class="card" id="kpiCard"></div>
     <div class="card"><h3>Kolla in dessa</h3>
-      <div class="seg" id="cFilter"><button aria-pressed="true" data-f="alla">Förslag</button><button aria-pressed="false" data-f="kop">Köpläge</button><button aria-pressed="false" data-f="allt">Alla aktier</button></div>
+      <div class="seg" id="cFilter"><button aria-pressed="true" data-f="alla">Förslag</button><button aria-pressed="false" data-f="kop">Köpläge</button><button aria-pressed="false" data-f="allt">Alla</button><button aria-pressed="false" data-f="nya">Nya på börsen</button></div>
       <ul class="cand" id="mCand"></ul>
       <p class="small mut" id="cLimit" style="margin:10px 0 0"></p>
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:6px"><span class="small mut" id="cCount"></span><button id="scanNow" style="min-height:36px;padding:4px 12px;font-size:14px">Skanna alla nu</button></div>
     </div>
+    <div class="card" id="themeCard" hidden></div>
     <div class="card"><h3>Börsen just nu</h3><p class="small" id="mSum" style="margin:0 0 4px"><span class="mut">Hämtar marknaden …</span></p><details class="small mut" id="mMore" hidden><summary>Läs hela läget</summary><p id="mSumFull" style="margin:6px 0 0"></p></details><div class="ixg" id="mIx" style="margin-top:10px"></div><p class="small mut" id="mUpd" style="margin:8px 0 0"></p></div>
     <div class="card"><h3>Dagens rörelser</h3><div class="movers"><div><div class="small mut">Mest upp</div><ul class="mv" id="mUp"></ul></div><div><div class="small mut">Mest ned</div><ul class="mv" id="mDn"></ul></div></div></div>
     <div class="card"><h3>Nyheter</h3><ul class="news" id="mNews"><li class="mut">Hämtar nyheter …</li></ul><p class="small mut" style="margin:8px 0 0">Från Google Nyheter. Öppnas i webbläsaren.</p></div>
