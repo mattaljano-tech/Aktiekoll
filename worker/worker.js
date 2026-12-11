@@ -29,7 +29,7 @@ import '../app/analys.js';
 import { UNIVERSE, MARKETS, NEWS_QUERIES } from './universe.js';
 import { vapidKeys, sendPush } from './webpush.js';
 import { classify, shortName, DIR_TXT } from './newsrules.js';
-import { fetchListing, pickUniverse, buildMatcher } from './listing.js';
+import { fetchListing, pickUniverse, buildMatcher, nameKey } from './listing.js';
 import { digestReleases, mapThemes, hotThemes, THEMES } from './ai.js';
 const A = globalThis.Analys;
 
@@ -389,7 +389,7 @@ async function intraday(env, force) {
   }
   if (trades.length && JSON.stringify(flags) !== flags0) await env.DB.put('flags', JSON.stringify(flags));
   const nw = await scanNews(env, state, false).catch(() => ({ sent: 0 }));
-  const sc = await screenBatch(env, state, false, Math.max(8, 24 - Math.min(trades.length, 15) * 2));
+  const sc = await screenBatch(env, state, false, Math.max(8, 20 - Math.min(trades.length, 15) * 2));
   return { checked: trades.length, sent: sent + (sc.sent || 0) + (nw.sent || 0), screened: sc.screened, news: nw.found };
 }
 
@@ -677,6 +677,7 @@ async function fetchReleases(n = 40) {
     link: (x.languages || []).includes('sv') ? String(x.messageUrl).replace(/lang=\w+/, 'lang=sv') : x.messageUrl
   }));
 }
+function finwireBody(t, title) { const i = t.indexOf(title.slice(0, 30)); return (i >= 0 ? t.slice(i, i + 2200) : t.slice(0, 2200)); }
 async function releaseText(url) {
   try {
     const r = await fetch(url, { headers: { 'User-Agent': UA, 'Accept-Language': 'sv-SE,sv;q=0.9,en;q=0.8' } });
@@ -687,11 +688,48 @@ async function releaseText(url) {
       .replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim().slice(0, 3000);
   } catch (e) { return ''; }
 }
+/* Finwires telegram (analytiker, riktkurser, insynsköp, order) via Börskollens öppna nyhetslista */
+async function fetchTelegrams() {
+  try {
+    const r = await fetch('https://www.borskollen.se/nyheter/28', { headers: { 'User-Agent': UA, 'Accept-Language': 'sv-SE,sv;q=0.9' } });
+    NEWS_LOG.borskollen = r.status; if (!r.ok) return [];
+    const html = await r.text(), best = new Map();
+    for (const m of html.matchAll(/href="(?:https?:\/\/www\.borskollen\.se)?(\/nyheter\/28\/[a-z0-9-]+)"[^>]*>([\s\S]*?)<\/a>/gi)) {
+      const txt = m[2].replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/&nbsp;/g, ' ').replace(/&#39;|&#x27;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, ' ').trim();
+      if (txt.length > (best.get(m[1]) || '').length) best.set(m[1], txt);
+    }
+    const out = [...best.entries()].filter(([, t]) => t.length >= 15).slice(0, 40).map(([path, title]) => ({ did: 'bk:' + path.split('/').pop(), id: 'bk' + path.split('/').pop().slice(0, 60), title: title.slice(0, 200), time: Date.now(), link: 'https://www.borskollen.se' + path, source: 'Finwire' }));
+    NEWS_LOG.borskollenItems = out.length;
+    return out;
+  } catch (e) { NEWS_LOG.borskollen = 'fel: ' + e.message; return []; }
+}
+const COMMON = new Set(['svenska', 'sverige', 'nordic', 'nordiska', 'international', 'global', 'tyska', 'amerikanska', 'new', 'first', 'north', 'sweden', 'swedish', 'scandinavian', 'europe', 'media', 'energy', 'capital', 'invest', 'tech', 'bio', 'medical', 'health', 'fastigheter', 'bank', 'group', 'industri', 'industrier', 'systems', 'solutions', 'nordisk', 'svensk', 'boliga', 'bygg']);
+function headlineMatcher(list) {
+  const map = new Map();
+  for (const x of [...list].sort((a, b) => (a.to || 0) - (b.to || 0))) { const k = nameKey(x.n).split(' ')[0]; if (k && k.length >= 4 && !COMMON.has(k)) map.set(k, x); }
+  return title => {
+    for (const w of String(title).toLowerCase().replace(/[^a-z0-9åäöéü&\s-]/g, ' ').split(/\s+/)) {
+      if (map.has(w)) return map.get(w);
+      if (w.endsWith('s') && map.has(w.slice(0, -1))) return map.get(w.slice(0, -1));
+    }
+    return null;
+  };
+}
+const TELEGRAM_KEY = /riktkurs|rekommend|positiv|negativ|inleder|bevakning|resultat|rapport|köp|sälj|övervikt|undervikt|höjer|sänker|vinstvarn|order|förvärv|bud |budet|uppköp|nyemission|insyn|vd |lämnar|utdelning/i;
+
 async function pressNews(env, comps, meta) {
   const seen = new Set(meta.prSeen || []), U = await getUni(env), match = buildMatcher(U.list);
   const own = new Map(comps.map(c => [c.symbol, c.kind]));
-  const rel = (await fetchReleases()).filter(x => !seen.has(x.did) && Date.now() - x.time < 2 * 86400e3);
-  const queue = [];
+  const [relAll, tele] = await Promise.all([fetchReleases(), fetchTelegrams()]);
+  const rel = relAll.filter(x => !seen.has(x.did) && Date.now() - x.time < 2 * 86400e3);
+  const queue = [], hm = headlineMatcher(U.list);
+  for (const t of tele) {
+    if (seen.has(t.did)) continue;
+    const m = hm(t.title);
+    t.symbol = m ? m.s : null; t.company = m ? m.n : ''; t.kind = t.symbol ? (own.get(t.symbol) || 'screener') : null;
+    if (!t.symbol || (t.kind === 'screener' && !TELEGRAM_KEY.test(t.title))) { seen.add(t.did); continue; }
+    queue.push(t);
+  }
   for (const r of rel) {
     const m = match(r.company);
     r.symbol = m ? m.s : null; r.kind = r.symbol ? (own.get(r.symbol) || 'screener') : null;
@@ -701,13 +739,13 @@ async function pressNews(env, comps, meta) {
   const pri = { 'affär': 0, 'bevakning': 1, 'screener': 2 };
   queue.sort((a, b) => pri[a.kind] - pri[b.kind] || b.time - a.time);
   const items = [], cats = [];
-  const toItem = (r, d) => ({ id: r.id, title: r.title, link: r.link, source: 'Pressmeddelande', time: r.time, company: r.company, symbol: r.symbol, kind: r.kind,
+  const toItem = (r, d) => ({ id: r.id, title: r.title, link: r.link, source: r.source || 'Pressmeddelande', time: r.time, company: r.company, symbol: r.symbol, kind: r.kind,
     level: d.level, levelTxt: LEVEL_TXT[d.level], rule: 'pressmeddelande', dir: d.dir || 0, why: d.why || '', summary: d.sum || '', themes: d.themes || [] });
   const fallback = r => { const c = classify({ title: r.title }, [{ key: shortName(r.company), name: r.company, symbol: r.symbol, kind: r.kind }]); return { level: c ? Math.max(1, c.level) : 1, dir: c ? c.dir : 0, why: c ? c.why : '' }; };
   if (env.GEMINI_KEY) {
-    const take = queue.slice(0, 6);
+    const take = queue.slice(0, 7);
     if (take.length) {
-      const texts = await Promise.all(take.map(r => releaseText(r.link)));
+      const texts = await Promise.all(take.map(r => releaseText(r.link).then(t => r.source === 'Finwire' ? finwireBody(t, r.title) : t)));
       let dig = {}; meta.aiErr = null;
       try { dig = await digestReleases(env, take.map((r, i) => ({ id: r.id, company: r.company, title: r.title, text: texts[i] || r.title }))); } catch (e) { dig = null; meta.aiErr = e.message; }
       for (const r of take) {

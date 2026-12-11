@@ -60,13 +60,15 @@ export async function digestReleases(env, items) {
   const body = items.map((x, i) => `### ${i + 1} (id ${x.id})\nBolag: ${x.company}\nRubrik: ${x.title}\nText: ${x.text.slice(0, 1600)}`).join('\n\n');
   const prompt = `${ROLE}
 
-Här är ${items.length} pressmeddelanden från bolag på Stockholmsbörsen. För varje:
+Här är ${items.length} pressmeddelanden och nyhetstelegram (t.ex. analytikers riktkurser) om bolag på Stockholmsbörsen. För varje:
 - "sum": 1–3 meningar om vad som faktiskt hände, med de viktigaste siffrorna (t.ex. orderns storlek, vinstökning i procent).
 - "dir": hur det troligen påverkar aktien de närmaste veckorna: 1 positivt, -1 negativt, 0 neutralt eller oklart.
 - "level": 3 om det kan flytta kursen kraftigt (vinstvarning, bud på bolaget, stor order i förhållande till bolagets storlek, rapport långt över eller under väntat, nyemission med rabatt), 2 om det är viktigt men mindre (vanlig rapport, ny vd, mindre order), 1 för rutin (kallelse, stämma, valberedning, återköp, insynshandel, antal aktier).
 - "why": en mening om varför det spelar roll för en aktieägare.
 - "themes": 0–3 teman som nyheten berör, bara från listan: ${THEMES.join(', ')}.
 - "cat": om texten nämner en KOMMANDE händelse som kan flytta kursen (myndighetsbeslut eller godkännande, studieresultat, upphandling, leveransstart, produktlansering, avslut av affär, fastställd utdelning), ange {"what": "kort beskrivning", "when": "YYYY-MM-DD" om exakt datum står, annars "YYYY-Qn", "YYYY-MM" eller null, "ifYes": "vad som troligen händer med aktien om det går som bolaget hoppas, en mening", "ifNo": "vad som troligen händer om det går dåligt eller blir försenat, en mening"}. Annars null. Använd bara det som står i texten, gissa aldrig datum.
+
+För analytikers riktkurser: nämn banken, ny och gammal riktkurs och rekommendationen. Det är oftast level 2, och level 1 om det bara är en upprepning.
 
 Svara med JSON: {"<id>": {"sum": "...", "dir": 0, "level": 1, "why": "...", "themes": [], "cat": null}, ...}
 
