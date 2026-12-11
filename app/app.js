@@ -68,7 +68,7 @@
     if (v === 'idag') renderIdag();
     if (v === 'bevakning') renderWatch();
     if (v === 'journal') { renderJournal(); renderPortfolio(); }
-    if (v === 'installningar') fillSettings();
+    if (v === 'installningar') { fillSettings(); renderStatus(); }
     window.scrollTo(0, 0);
     try { history.replaceState(null, '', location.pathname + '#' + v); } catch (e) { }
   }
@@ -952,6 +952,29 @@
       <p class="small mut" style="margin:8px 0 10px">${!tr.length ? 'Inga köplägen alls med de här reglerna.' : tot > base.tot + 3 && avg > 0.1 ? 'Bättre än ditt läge i testet. Men ju mer man skruvar efter historiken, desto större risk att reglerna bara passar just den perioden.' : tot < base.tot - 3 ? 'Sämre än ditt läge i testet.' : 'Ungefär som ditt läge.'}</p>`;
   }
   $('rtRun').addEventListener('click', runRuleTest);
+
+  /* ---------- Status: vad Workern håller på med, i klartext ---------- */
+  async function renderStatus() {
+    const box = $('stRows'); if (!box) return;
+    if (isDemo()) { box.innerHTML = '<li class="small mut">Statusen visas när Workern är kopplad.</li>'; return; }
+    let st; try { st = await api('/status?t=' + Date.now()); } catch (e) { box.innerHTML = `<li><span class="ic dn">✕</span><span>Workern svarar inte</span><small>${esc(e.message)}</small></li>`; return; }
+    const ok = '<span class="ic up">✓</span>', no = '<span class="ic dn">✕</span>', wait = '<span class="ic mut">…</span>';
+    const row = (ic, t, sm) => `<li>${ic}<span>${t}</span>${sm ? `<small>${sm}</small>` : ''}</li>`;
+    const rows = [
+      st.ai ? row(ok, 'AI fungerar', st.model ? `Modell: ${esc(st.model)}` : 'Modellen väljs vid första körningen') : row(no, 'AI är inte inkopplad', 'Lägg in GEMINI_KEY som hemlighet i Cloudflare för sammanfattningar och teman.'),
+      row(st.universeFromYahoo ? ok : wait, `Skannar ${st.universe} aktier`, st.universeFromYahoo ? 'Hela börsen och First North, uppdateras varje vecka' : 'Den handskrivna listan. Hela börslistan hämtas efter 17:40 på vardagar.'),
+      row(st.sweepDay ? ok : wait, 'Kvällens skanning', st.sweepDay ? `Senast ${esc(st.sweepDay)}, ${st.sweepN || 0} aktier` : 'Körs efter 17:40 på vardagar'),
+      row(st.newsAt ? ok : wait, 'Nyheter och pressmeddelanden', st.newsAt ? `Senast kollat ${ago(st.newsAt)}. ${st.releasesSeen || 0} pressmeddelanden och telegram genomgångna.` : 'Inte kollat än'),
+      st.ai ? row(st.themesMapped ? ok : wait, `${st.themesMapped || 0} av ${st.universe} bolag kopplade till teman`, st.themesMapped >= st.universe ? 'Klart' : 'Fylls på efter 17:40 på vardagar') : '',
+      st.ai ? row(st.hot && st.hot.length ? ok : wait, 'Heta teman', st.hot && st.hot.length ? esc(st.hot.map(x => x.t).join(', ')) + (st.hotAt ? `, ${ago(st.hotAt)}` : '') : 'Tas fram morgon och kväll') : '',
+      st.borskollenItems != null ? row(st.borskollenItems > 0 ? ok : no, 'Finwire-telegram', st.borskollenItems > 0 ? `${st.borskollenItems} i senaste hämtningen` : 'Hittade inga i senaste hämtningen') : ''
+    ];
+    const errs = Object.entries(st).filter(([k, v]) => /Err$/.test(k) && v);
+    const errTxt = { hotErr: 'Heta teman', aiErr: 'AI-sammanfattning', prErr: 'Pressmeddelanden', univErr: 'Börslistan', themeErr: 'Teman' };
+    errs.forEach(([k, v]) => rows.push(row(no, `Senaste fel: ${errTxt[k] || k}`, esc(String(v).slice(0, 160)))));
+    box.innerHTML = rows.join('');
+  }
+  $('stRefresh').addEventListener('click', () => { buzz(); $('stRows').innerHTML = '<li class="mut small">Hämtar …</li>'; renderStatus(); });
 
   /* ---------- Utseende: ljust, mellan, mörkt eller som telefonen ---------- */
   function applyTheme() {

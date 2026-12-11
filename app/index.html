@@ -139,6 +139,8 @@ details.more>.in{padding:0 0 24px}
 .heat{display:inline-flex;gap:3px}.heat i{width:6px;height:14px;border-radius:2px;background:var(--gold)}.heat i.off{background:var(--line)}
 .linkbtn{background:none;border:0;padding:6px 0;min-height:36px;color:var(--brandt);font-weight:600;font-size:14px}
 .verdict .cat div{margin-top:4px}.verdict.gron .cat .mut,.verdict.gron .cat .up,.verdict.gron .cat .dn{color:#d4d0ff}
+.strows{list-style:none;margin:8px 0 0;padding:0}.strows li{display:grid;grid-template-columns:20px 1fr;gap:4px 10px;padding:8px 0;border-top:1px solid var(--line);font-size:14px}.strows li:first-child{border-top:0}
+.strows .ic{font-weight:600}.strows small{grid-column:2;color:var(--mut);font-size:13px}
 .nsum{margin:6px 0 0;font-size:14px;line-height:1.5}
 .labout{transition:opacity .15s;position:sticky;top:0;background:var(--bg);z-index:1;padding-top:4px}
 .labbar{height:10px;border-radius:5px;background:var(--line);position:relative;overflow:hidden}.labbar i{position:absolute;top:0;bottom:0;transition:width .25s}
@@ -307,6 +309,9 @@ dialog::backdrop{background:rgba(12,12,14,.5)}
   <!-- INSTÄLLNINGAR -->
   <section class="view" id="v-installningar" hidden>
     <h1 class="ttl">Inställningar</h1>
+    <div class="card"><div style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0">Status</h3><button class="linkbtn" id="stRefresh">Uppdatera</button></div>
+      <ul class="strows" id="stRows"><li class="mut small">Hämtar …</li></ul>
+    </div>
     <div class="card"><h3>Utseende</h3>
       <div class="seg" id="themeSeg"><button data-t="ljust">Ljust</button><button data-t="mellan">Mellan</button><button data-t="mork">Mörkt</button><button data-t="auto">Som telefonen</button></div>
     </div>
