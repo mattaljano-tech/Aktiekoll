@@ -142,7 +142,7 @@ export default {
       } else if (url.pathname === '/status') {
         const [meta, tmap, hot, model, U] = await Promise.all([getMeta(env), env.DB.get('tmap', 'json'), env.DB.get('hot', 'json'), env.DB.get('aiModel', 'json'), getUni(env)]);
         const { prSeen, bad, ...m } = meta;
-        return json({ ai: !!env.GEMINI_KEY, model: model && model.name, universe: U.syms.length, universeFromYahoo: !!U.fetchedAt, themesMapped: tmap ? Object.keys(tmap).length : 0, hot: hot && hot.items, releasesSeen: (prSeen || []).length, ...m, nasdaq: NEWS_LOG });
+        return json({ version: 'aiproxy-1', aiProxy: !!env.AIPROXY, ai: !!env.GEMINI_KEY, model: model && model.name, universe: U.syms.length, universeFromYahoo: !!U.fetchedAt, themesMapped: tmap ? Object.keys(tmap).length : 0, hot: hot && hot.items, releasesSeen: (prSeen || []).length, ...m, nasdaq: NEWS_LOG });
       } else if (url.pathname === '/universe') {
         { const U = await getUni(env); res = json({ count: U.syms.length, fromYahoo: !!U.fetchedAt, updated: U.fetchedAt || null, list: U.list }, 200, 600); }
       } else if (url.pathname === '/sector') {
