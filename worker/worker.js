@@ -406,6 +406,11 @@ async function screenBatch(env, state, force, size = 40, opt = {}) {
   const mode = (state && state.settings && state.settings.mode) || 'strikt';
   let idx = null; try { idx = await chart(INDEX, '3y'); } catch (e) { }
   const bad = meta.bad || {};
+  // Aktier du redan äger ger inga köptips. När du har sålt säger appen till om det blir läge igen
+  const owned = new Set(openTrades(state).map(t => t.symbol));
+  const closed = new Map(((state && state.trades) || []).filter(t => t.exit != null && t.closed && Date.now() - Date.parse(t.closed) < 30 * 86400e3 && !owned.has(t.symbol)).map(t => [t.symbol, t]));
+  const rebuy = { ...(meta.rebuy || {}) }, rebuy0 = JSON.stringify(rebuy);
+  for (const k of Object.keys(rebuy)) if (Date.now() - rebuy[k] > 40 * 86400e3) delete rebuy[k];
   // Heta aktier först: de som är i köpläge eller nära (Bevaka med minst 3 poäng) kollas varje körning
   const hot = force || opt.sweep ? [] : Object.entries(scr.items || {})
     .filter(([sym, x]) => U.set.has(sym) && (x.light === 'gron' || (x.light === 'gul' && x.score >= 3)) && Date.now() - Date.parse(x.at) < 2 * 86400e3)
@@ -433,11 +438,19 @@ async function screenBatch(env, state, force, size = 40, opt = {}) {
       const wasBuy = (scr.items[sym] || {}).light === 'gron';
       scr.items[sym] = { ...r, name: d.name || sym, sector: secMap[sym] || null, at: new Date().toISOString() };
       const newBuy = r.light === 'gron' && !wasBuy;
-      if (newBuy && r.price <= maxP && !daily.alerted.includes(sym) && (state && state.appUrl !== undefined || force)) {
+      const ct = closed.get(sym), rk = ct ? sym + ':' + ct.closed : null;
+      if (owned.has(sym)) { /* du äger den redan */ }
+      else if (ct && r.light === 'gron' && r.price <= maxP && !rebuy[rk] && state && state.appUrl !== undefined) {
+        rebuy[rk] = Date.now(); daily.alerted.push(sym);
+        const res = ct.exit > ct.entry ? `Förra gången sålde du med vinst på ${f2(ct.exit)}.` : `Förra gången sålde du på ${f2(ct.exit)}.`;
+        await notify(env, { title: `Läge igen: ${d.name || sym}`, msg: `Aktien du sålde ${ct.closed} är i köpläge igen. ${res} Kurs nu ${f2(r.price)}, stop loss ${f2(r.stop)}, mål ${f2(r.target)}. Öppna analysen innan du köper.`, prio: 4, tags: ['repeat'], click: clickUrl(state, sym) });
+        sent++;
+      }
+      else if (newBuy && r.price <= maxP && !daily.alerted.includes(sym) && (state && state.appUrl !== undefined || force)) {
         daily.alerted.push(sym);
         await notify(env, { title: `Nytt köpläge: ${d.name || sym}`, msg: `Alla villkor är nu uppfyllda. Kurs ${f2(r.price)} (${pct(r.chg1d)} idag), stop loss ${f2(r.stop)}, mål ${f2(r.target)}. Öppna analysen och kontrollera fundamentan innan du köper.`, prio: 4, tags: ['green_circle'], click: clickUrl(state, sym) });
         sent++;
-      } else if (r.score >= 6 && r.price <= maxP && !daily.alerted.includes(sym) && daily.alerted.length < 3 && (state && state.appUrl !== undefined || force)) {
+      } else if (!owned.has(sym) && r.score >= 6 && r.price <= maxP && !daily.alerted.includes(sym) && daily.alerted.length < 3 && (state && state.appUrl !== undefined || force)) {
         daily.alerted.push(sym);
         await notify(env, { title: `Kolla in: ${d.name || sym}`, msg: `${r.reasons.join('. ')}. Kurs ${f2(r.price)} (${pct(r.chg1d)} idag), riskbetyg ${r.risk}/10. Öppna analysen innan du gör något.`, prio: 3, tags: ['mag'], click: clickUrl(state, sym) });
         sent++;
@@ -449,7 +462,7 @@ async function screenBatch(env, state, force, size = 40, opt = {}) {
   await env.DB.put('screen', JSON.stringify(scr));
   // Markör, helskanning och saknade symboler i en enda skrivning (gratisnivån tillåter 1 000 skrivningar per dygn)
   const sw = opt.sweep ? { sweepDay: today(), sweepN: (meta.sweepDay === today() ? meta.sweepN || 0 : 0) + step } : {};
-  await patchMeta(env, { bad, screenCursor: (cursor + step) % U.syms.length, ...sw });
+  await patchMeta(env, { bad, ...(JSON.stringify(rebuy) !== rebuy0 ? { rebuy } : {}), screenCursor: (cursor + step) % U.syms.length, ...sw });
   if (JSON.stringify(daily) !== daily0) await env.DB.put('daily', JSON.stringify(daily));
   return { screened: batch.length, hot: hot.length, sent };
 }
@@ -789,7 +802,8 @@ async function morning(env, force) {
   const state = await env.DB.get('state', 'json');
   const m = await market(env);
   const maxP = maxPrice(state);
-  const top = m.candidates.filter(x => x.price <= maxP).slice(0, 3);
+  const ownedM = new Set(openTrades(state).map(t => t.symbol));
+  const top = m.candidates.filter(x => x.price <= maxP && !ownedM.has(x.sym)).slice(0, 3);
   const lines = [m.summary];
   if (top.length) lines.push('', 'Kolla in idag:', ...top.map(x => `• ${x.name}: ${x.reasons.join(', ')}`));
   const open = openTrades(state);
@@ -842,8 +856,9 @@ async function evening(env, force) {
       const a = A.analyze(d, idx, { ...settings, mode: settings.mode || 'strikt' });
       scan[sym] = { light: a.verdict.light, title: a.verdict.title, risk: a.risk.score, price: a.price, at: new Date().toISOString().slice(0, 10) };
       const name = ((state.watch || []).find(w => w.symbol === sym) || {}).name || d.name || sym;
-      if (a.verdict.light === 'gron' && (prev[sym] || {}).light !== 'gron') greens.push({ sym, name, a });
       const open = openTrades(state).find(t => t.symbol === sym);
+      if (!open && a.verdict.light === 'gron' && (prev[sym] || {}).light !== 'gron') greens.push({ sym, name, a });
+      const cl = d.c.filter(x => x != null); scan[sym].chg1d = cl.length > 1 ? cl[cl.length - 1] / cl[cl.length - 2] - 1 : 0;
       if (open && a.price < a.ma200 && (prev[sym] || {}).belowMa200 !== true) warnings.push({ sym, name, a });
       scan[sym].belowMa200 = a.price < a.ma200;
     } catch (e) { scan[sym] = { light: 'none', error: e.message, at: new Date().toISOString().slice(0, 10) }; }
@@ -863,16 +878,29 @@ async function evening(env, force) {
   /* Daglig sammanfattning av öppna affärer */
   const open = openTrades(state);
   if (open.length) {
-    const lines = [];
+    const lines = [], alertsAll = (await env.DB.get('newsAlerts', 'json')) || [];
+    let totToday = 0, totAll = 0;
+    const kr = v => `${v >= 0 ? '+' : '−'}${Math.abs(Math.round(v))} kr`;
     for (const t of open) {
       const s = scan[t.symbol]; if (!s || s.price == null) continue;
-      const R0 = t.entry - (t.stop0 ?? t.stop);
-      const r = R0 > 0 ? (s.price - t.entry) / R0 : 0;
-      lines.push(`${t.name}: ${f2(s.price)} (${r >= 0 ? '+' : ''}${r.toFixed(1).replace('.', ',')}R), stop ${f2(t.stop)}`);
+      const fx = t.fx || 1, R0 = t.entry - (t.stop0 ?? t.stop), r = R0 > 0 ? (s.price - t.entry) / R0 : 0;
+      const today = t.shares * s.price * (s.chg1d / (1 + s.chg1d)) * fx, all = t.shares * (s.price - t.entry) * fx;
+      totToday += today; totAll += all;
+      const oneR = t.entry + R0;
+      const next = s.price <= t.stop * 1.02 ? `Nära stop loss (${f2(t.stop)}). Kontrollera att den ligger inne.`
+        : t.target && s.price >= t.target ? `Mål 1 är nått. Sälj enligt planen.`
+        : t.stop < t.entry && s.price < oneR ? `Nästa steg vid ${f2(oneR)}: flytta stop till köpkursen (${((oneR / s.price - 1) * 100).toFixed(1).replace('.', ',')} % kvar).`
+        : t.target ? `Stop ligger på ${f2(t.stop)}. Mål 1 ${f2(t.target)} (${((t.target / s.price - 1) * 100).toFixed(1).replace('.', ',')} % kvar).` : '';
+      const n = alertsAll.find(x => x.symbol === t.symbol && Date.now() - x.time < 20 * 3600e3);
+      lines.push(`• ${t.name.replace(/ \(publ\)| AB$/g, '')}: ${f2(s.price)}, ${pct(s.chg1d)} idag (${kr(today)}). Totalt ${kr(all)}, ${r >= 0 ? '+' : ''}${r.toFixed(1).replace('.', ',')}R. ${next}${n ? ` Nyhet idag: ${n.title}` : ''}`);
     }
-    if (lines.length) { await notify(env, { title: `Dagens läge: ${open.length} öppna affärer`, msg: lines.join('\n'), prio: 2, tags: ['clipboard'], click: state.appUrl }); sent++; }
+    if (lines.length) {
+      const head = `Idag ${kr(totToday)}, totalt ${kr(totAll)} på ${open.length} ${open.length === 1 ? 'affär' : 'affärer'}.`;
+      await notify(env, { title: `Dina affärer idag: ${kr(totToday)}`, msg: [head, '', ...lines].join('\n'), prio: 2, tags: ['clipboard'], click: state.appUrl }); sent++;
+    }
   }
-  const top = topCandidates(await env.DB.get('screen', 'json'), 3, maxPrice(state));
+  const ownedE = new Set(openTrades(state).map(t => t.symbol));
+  const top = topCandidates(await env.DB.get('screen', 'json'), 8, maxPrice(state)).filter(x => !ownedE.has(x.sym)).slice(0, 3);
   if (top.length) { await notify(env, { title: 'Att titta på inför imorgon', msg: top.map(x => `• ${x.name} (${f2(x.price)}): ${x.reasons.join(', ')}`).join('\n'), prio: 2, tags: ['mag'], click: state.appUrl ? state.appUrl + '#idag' : undefined }); sent++; }
   return { scanned: symbols.length, greens: greens.length, warnings: warnings.length, sent };
 }

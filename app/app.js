@@ -494,7 +494,8 @@
     const maxP = maxPrice();
     if (m) {
       const buys = (m.buys || []).filter(c => c.price <= maxP), cands = (m.candidates || []).filter(c => c.price <= maxP);
-      const ok = c => !(c.news && c.news.dir < 0), seen = new Set();
+      const own = new Set(store.get('journal', []).filter(t => t.exit == null).map(t => t.symbol));
+      const ok = c => !(c.news && c.news.dir < 0), seen = new Set(own);
       heroPicks = [...buys.filter(ok), ...cands.filter(ok), ...buys, ...cands].filter(c => !seen.has(c.sym) && seen.add(c.sym)).slice(0, 6);
       const k = heroPicks.findIndex(c => c.sym === heroSym); heroI = k >= 0 ? k : 0;
     }
