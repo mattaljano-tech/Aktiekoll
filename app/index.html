@@ -319,6 +319,7 @@ dialog::backdrop{background:rgba(12,12,14,.5)}
       <form class="form" id="sform">
         <label>Kassa för aktiehandel (kr)<input name="cash" type="number" inputmode="decimal" min="0"></label>
         <label>Risk per affär (%)<input name="riskPct" type="number" step="0.1" min="0.1" max="5" inputmode="decimal"></label>
+        <label>Courtageklass hos Avanza<select name="courtage"><option value="start">Start: 0 kr (under 50 000 kr hos Avanza)</option><option value="mini">Mini: 0,25 %, minst 1 kr</option><option value="small">Small: 0,15 %, minst 39 kr</option><option value="medium">Medium: 0,069 %, minst 69 kr</option><option value="fast">Fast pris: 99 kr</option></select></label>
         <fieldset class="full modes"><legend>Läge</legend>
           <label><input type="radio" name="mode" value="strikt"><span><b>Strikt</b><small>Alla villkor måste stämma. Få men noggrant utvalda köplägen.</small></span></label>
           <label><input type="radio" name="mode" value="balans"><span><b>Balanserad</b><small>Bransch och rekylstyrka blir varningar, RSI får vara upp till 70.</small></span></label>

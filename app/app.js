@@ -17,6 +17,9 @@
   // Appen och Workern ligger på samma adress: använd den automatiskt
   if (store.get('settings', {}).worker === undefined && /^https?:$/.test(location.protocol) && !/^(localhost|127\.)/.test(location.hostname)) settings.worker = location.origin;
   const isDemo = () => !settings.worker;
+  // Avanzas courtageklasser för svenska aktier (kontrollera mot Avanzas prislista)
+  const CT = { start: { pct: 0, min: 0 }, mini: { pct: 0.25, min: 1 }, small: { pct: 0.15, min: 39 }, medium: { pct: 0.069, min: 69 }, fast: { fixed: 99 } };
+  const ctNow = () => CT[settings.courtage || 'mini'];
 
   /* ---------- Data ---------- */
   const DEMO = [
@@ -107,7 +110,7 @@
     try {
       const [d, idx, events, sector] = await Promise.all([chart(symbol), indexSeries(), isDemo() ? Promise.resolve({}) : api('/events?symbol=' + encodeURIComponent(symbol)).catch(() => ({})), isDemo() ? Promise.resolve(null) : api('/sector?symbol=' + encodeURIComponent(symbol)).catch(() => null)]);
       const fx = await fxRate(d.currency);
-      const a = Analys.analyze(d, idx, { cash: settings.cash, riskPct: settings.riskPct, fx, events, sector: sector && sector.name ? sector : null, mode: settings.mode });
+      const a = Analys.analyze(d, idx, { cash: settings.cash, riskPct: settings.riskPct, fx, events, sector: sector && sector.name ? sector : null, mode: settings.mode, courtage: ctNow() });
       try { sessionStorage.setItem('lastSym', JSON.stringify([symbol, name || symbol])); } catch (e) { }
     current = { symbol, name: d.name || name || symbol, currency: d.currency || 'SEK', fx, a, d, idx, sector: sectors[symbol] || '' };
       const w = store.get('watch', []); const wi = w.find(x => x.symbol === symbol);
@@ -253,7 +256,9 @@
     const cap = Math.floor(settings.cash * 0.15 / (price * fx));
     if (shares > cap) shares = cap;
     if (settings.cash < 5000) shares = Math.max(shares, Math.floor(settings.cash / (price * fx)));
-    return { R, shares, loss: shares * R * fx, gain: shares * (target - price) * fx, rr: R > 0 ? (target - price) / R : 0, stopPct: stop / price - 1, tgtPct: target / price - 1 };
+    const ck = ctNow(), fee = v => ck.fixed != null ? ck.fixed : Math.max(ck.min || 0, (ck.pct || 0) / 100 * v);
+    const fees = shares ? fee(shares * price * fx) + fee(shares * target * fx) : 0;
+    return { R, shares, fees, loss: shares * R * fx + fees / 2, gain: shares * (target - price) * fx - fees, rr: R > 0 ? (target - price) / R : 0, stopPct: stop / price - 1, tgtPct: target / price - 1 };
   }
   function renderLivePlan() {
     if (!current || !$('livePlan')) return;
@@ -268,7 +273,7 @@
       <div><span>Mål</span><b class="num up">${nf(cs.target)}</b><small class="num">${pct(p.tgtPct)}</small></div>
       <div><span>Risk : vinst</span><b class="num ${rrCls}">1 : ${nf(p.rr, 1)}</b><small>${p.rr >= 2 ? 'bra' : 'för lite'}</small></div>
       <div><span>Tid</span><b class="num">${tid}</b><small>till målet</small></div></div>
-      <p class="lpsay">Köp ${p.shares} st för ${kr(p.shares * a.price * (current.fx || 1))}. Går det fel förlorar du högst <b class="dn">${kr(p.loss)}</b>, når den målet tjänar du ca <b class="up">${kr(p.gain)}</b>. Räkna med ungefär ${tidLong}. Har den inte nått målet efter ${hMax} handelsdagar säljer du ändå.</p>
+      <p class="lpsay">Köp ${p.shares} st för ${kr(p.shares * a.price * (current.fx || 1))}. Går det fel förlorar du högst <b class="dn">${kr(p.loss)}</b>, når den målet tjänar du ca <b class="up">${kr(p.gain)}</b>${p.fees > 0.5 ? ` efter courtage (${kr(p.fees)})` : ''}. Räkna med ungefär ${tidLong}. Har den inte nått målet efter ${hMax} handelsdagar säljer du ändå.</p>
       ${changed ? `<div class="actions" style="margin-top:10px"><button id="lpReset">Återställ</button><button class="pri" id="lpUse">Använd planen</button></div>` : ''}`;
     if (changed) {
       $('lpReset').addEventListener('click', () => { cs.stop = a.stop; cs.target = a.target; buzz(); drawChart(); renderLivePlan(); });
@@ -511,10 +516,10 @@
       const [d, idx, events, sector] = heroCache[pick.sym] || (heroCache[pick.sym] = await Promise.all([chart(pick.sym), indexSeries(), isDemo() ? Promise.resolve({}) : api('/events?symbol=' + encodeURIComponent(pick.sym)).catch(() => ({})), isDemo() ? Promise.resolve(null) : api('/sector?symbol=' + encodeURIComponent(pick.sym)).catch(() => null)]));
       if (heroSym !== pick.sym) return;
       const fx = await fxRate(d.currency);
-      const a = Analys.analyze(d, idx, { cash: settings.cash, riskPct: settings.riskPct, fx, events, sector: sector && sector.name ? sector : null, mode: settings.mode });
+      const a = Analys.analyze(d, idx, { cash: settings.cash, riskPct: settings.riskPct, fx, events, sector: sector && sector.name ? sector : null, mode: settings.mode, courtage: ctNow() });
       const okN = a.checks.filter(c => c.ok).length, buy = a.verdict.light === 'gron';
       const c = d.c.filter(x => x != null).slice(-60), lo = Math.min(...c, a.stop), hi = Math.max(...c, a.target), Y = v => 64 - (v - lo) / ((hi - lo) || 1) * 60, X = i => i / (c.length - 1) * 300;
-      const gain = a.position.shares * (a.target - a.price) * (fx || 1);
+      const gain = a.position.netGain != null ? a.position.netGain : a.position.shares * (a.target - a.price) * (fx || 1);
       const heroCat = ((await getCats())[pick.sym] || [])[0];
       const hTxt = a.hold.max < 10 ? `${a.hold.min}–${a.hold.max} d` : `${Math.max(1, Math.round(a.hold.min / 5))}–${Math.max(2, Math.round(a.hold.max / 5))} v`;
       el.innerHTML = `<div class="k" style="display:flex;justify-content:space-between;align-items:center"><span>${buy ? 'Dagens chans' : 'Närmast ett köpläge'}</span>${dots}</div>
@@ -650,7 +655,7 @@
     const idx = await indexSeries();
     for (let i = 0; i < w.length; i++) {
       btn.textContent = `Uppdaterar ${i + 1} av ${w.length} …`;
-      try { const d = await chart(w[i].symbol), fx = await fxRate(d.currency), a = Analys.analyze(d, idx, { cash: settings.cash, riskPct: settings.riskPct, fx, mode: settings.mode }); Object.assign(w[i], { light: a.verdict.light, risk: a.risk.score, at: today() }); } catch (e) { w[i].light = 'none'; }
+      try { const d = await chart(w[i].symbol), fx = await fxRate(d.currency), a = Analys.analyze(d, idx, { cash: settings.cash, riskPct: settings.riskPct, fx, mode: settings.mode, courtage: ctNow() }); Object.assign(w[i], { light: a.verdict.light, risk: a.risk.score, at: today() }); } catch (e) { w[i].light = 'none'; }
     }
     store.set('watch', w); sync(); btn.disabled = false; btn.textContent = 'Uppdatera alla'; renderWatch();
   });
@@ -750,7 +755,7 @@
   });
 
   /* ---------- Inställningar ---------- */
-  function fillSettings() { pushStatus(); const f = $('sform'); const mr = f.querySelector(`input[name=mode][value=${settings.mode || 'strikt'}]`); if (mr) mr.checked = true; f.cash.value = settings.cash; f.riskPct.value = settings.riskPct; f.worker.value = settings.worker; $('sMsg').textContent = ''; $('nform').syncKey.value = settings.syncKey || ''; }
+  function fillSettings() { pushStatus(); const f = $('sform'); const mr = f.querySelector(`input[name=mode][value=${settings.mode || 'strikt'}]`); if (mr) mr.checked = true; f.cash.value = settings.cash; f.riskPct.value = settings.riskPct; f.courtage.value = settings.courtage || 'mini'; f.worker.value = settings.worker; $('sMsg').textContent = ''; $('nform').syncKey.value = settings.syncKey || ''; }
 
   /* ---------- Synk med Workern (för notiser) ---------- */
   const canSync = () => settings.worker && settings.syncKey;
@@ -827,7 +832,7 @@
   $('sform').addEventListener('submit', async e => {
     e.preventDefault(); const f = e.target;
     const oldMode = settings.mode;
-    settings = Object.assign({}, settings, { cash: Math.max(0, +f.cash.value || 0), riskPct: Math.min(5, Math.max(0.1, +f.riskPct.value || 1)), worker: f.worker.value.trim(), mode: (f.querySelector('input[name=mode]:checked') || {}).value || 'strikt' });
+    settings = Object.assign({}, settings, { cash: Math.max(0, +f.cash.value || 0), riskPct: Math.min(5, Math.max(0.1, +f.riskPct.value || 1)), courtage: f.courtage.value || 'mini', worker: f.worker.value.trim(), mode: (f.querySelector('input[name=mode]:checked') || {}).value || 'strikt' });
     store.set('settings', settings); memo.clear(); demoTag(); sync(); idagAt = 0; heroSym = null; $('hero').dataset.ok = '';
     if (oldMode !== settings.mode) setTimeout(() => { $('sMsg').innerHTML += ' Läget är bytt. Gå till Idag och tryck på <b>Skanna alla nu</b>, så räknas listan om med det nya läget.'; }, 50);
     if (settings.worker) {

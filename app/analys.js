@@ -173,7 +173,11 @@
     const reportSoon = dRep != null && dRep >= -1 && dRep <= 14;
     const divSoon = dDiv != null && dDiv >= 0 && dDiv <= 14;
 
+    // Rörelsen måste vara värd att handla: mål minst 4 % bort, och kursen får inte stå still (t.ex. vid ett uppköpsbud)
+    const rng20 = (Math.max(...c.slice(-20)) - Math.min(...c.slice(-20))) / price, tgtPct = target / price - 1;
+    const pinned = rng20 < 0.03 && atrNow / price < 0.01;
     const checks = [
+      { id: 'move', ok: tgtPct >= 0.04 && !pinned, must: true, text: 'Rörelsen är värd att handla: mål minst 4 % bort och kursen rör sig normalt', val: pinned ? `Kursen har bara rört sig ${(rng20 * 100).toFixed(1).replace('.', ',')} % på 20 dagar. Det ser ut som ett uppköpsbud eller en låst kurs.` : `Mål ${(tgtPct * 100).toFixed(1).replace('.', ',')} % bort` },
       { id: 'trend', ok: price > ma200 && ma200 > ma200Prev, must: true, text: 'Upptrend: kursen över ett stigande MA200', val: `MA200 ${ma200.toFixed(2)}, ${ma200 > ma200Prev ? 'stigande' : 'fallande'}` },
       { id: 'liq', ok: turnover >= 10e6, must: true, text: 'Tillräcklig likviditet: minst 10 Mkr per dag', val: fmtMkr(turnover) },
       { id: 'pull', ok: breakout || (price >= ma50 * 0.97 && price <= ma50 * 1.06), text: breakout ? 'Utbrott: nytt 40-dagarshögsta efter lugn period, på hög volym' : 'Nära MA50 (köpläge efter rekyl, inte utdragen)', val: breakout ? `Över ${hi40.toFixed(2)}, volym ${volR.toFixed(1)}× normalt` : `${((price / ma50 - 1) * 100).toFixed(1)} % från MA50` },
@@ -191,7 +195,9 @@
     const hardFails = checks.filter(x => !x.soft && !x.ok), softFails = checks.filter(x => x.soft && !x.ok);
     const only = id => hardFails.length === 1 && hardFails[0].id === id;
     let verdict;
-    if (!mustOk || risk.score >= 9) verdict = { light: 'rod', title: 'Avstå enligt reglerna', text: !checks[0].ok ? 'Aktien är inte i en upptrend. Swing-upplägget handlar bara med trenden.' : !checks[1].ok ? 'För låg omsättning. Det kan bli svårt att sälja när du vill.' : 'Risken är mycket hög.' };
+    const moveCk = checks.find(x => x.id === 'move'), trendCk = checks.find(x => x.id === 'trend'), liqCk = checks.find(x => x.id === 'liq');
+    if (!moveCk.ok) verdict = { light: 'rod', title: 'Avstå: för liten rörelse', text: pinned ? 'Kursen står nästan still, vilket ofta betyder att någon har lagt ett bud på bolaget och kursen ligger fast nära budet. Då finns ingen swing att tjäna på, och courtaget äter upp vinsten.' : 'Målet ligger mindre än 4 % bort. Vinsten blir för liten jämfört med courtage och risk.' };
+    else if (!mustOk || risk.score >= 9) verdict = { light: 'rod', title: 'Avstå enligt reglerna', text: !trendCk.ok ? 'Aktien är inte i en upptrend. Swing-upplägget handlar bara med trenden.' : !liqCk.ok ? 'För låg omsättning. Det kan bli svårt att sälja när du vill.' : 'Risken är mycket hög.' };
     else if (reportSoon && only('report')) verdict = { light: 'gul', title: 'Vänta på rapporten', text: `Allt annat stämmer, men bolaget rapporterar om ${dRep} dagar. Kursen kan hoppa 5–15 % över natten, förbi din stop loss. Vänta tills rapporten är ute.` };
     else if (marketUp === false && only('market')) verdict = { light: 'gul', title: 'Bevaka – börsen är svag', text: 'Aktien uppfyller allt, men hela börsen är i nedtrend. Då slår fler köp fel. Vänta, eller handla med halv risk.' };
     else if (!hardFails.length) verdict = { light: 'gron', title: breakout ? 'Köpläge: utbrott' : 'Köpläge enligt reglerna', text: breakout ? 'Aktien bryter upp till nytt högsta efter en lugn period, på hög volym. Kontrollera fundamentan innan du köper.' : 'Alla villkor i swing-upplägget är uppfyllda. Kontrollera fundamentan innan du köper.' };
@@ -207,7 +213,14 @@
     // så köp så många som ryms i kassan och lär dig processen.
     const test = cash < 5000;
     if (test) shares = Math.max(shares, Math.floor(cash / (price * fx)));
+    // Courtage: köp och sälj, enligt vald courtageklass
+    const ck = opts.courtage || { pct: 0.25, min: 1 };
+    const fee = v => ck.fixed != null ? ck.fixed : Math.max(ck.min || 0, (ck.pct || 0) / 100 * v);
+    const value0 = shares * price * fx, fees = shares ? fee(value0) + fee(shares * target * fx) : 0;
+    const grossGain = shares * (target - price) * fx, netGain = grossGain - fees;
     const warnings = [];
+    if (shares && fees > 0.3 * grossGain) warnings.push(`Courtaget (ca ${fees.toFixed(0)} kr för köp och sälj) äter ${Math.round(fees / Math.max(grossGain, 1) * 100)} % av vinsten vid mål. ${ck.pct > 0 || ck.fixed ? 'Med Avanzas courtageklass Start (0 kr för den som har under 50 000 kr hos Avanza) slipper du det.' : ''}`);
+    if (shares && verdict.light === 'gron' && fees > 0.5 * grossGain) verdict = { light: 'gul', title: 'Courtaget äter vinsten', text: `Upplägget stämmer, men med ${shares} aktier blir vinsten vid mål ca ${grossGain.toFixed(0)} kr före och ${netGain.toFixed(0)} kr efter courtage. Byt courtageklass eller handla för ett större belopp.` };
     if (divSoon) warnings.push(`X-dag för utdelning om ${dDiv} dagar (${new Date(ev.exDiv).toLocaleDateString('sv-SE')}). Kursen faller då med ungefär utdelningen, vilket kan lösa ut din stop loss i onödan.`);
     softFails.forEach(x => warnings.push(`${x.text}: nej (${x.val}). I läget ${mode === 'balans' ? 'Balanserad' : 'Aktiv'} är det en varning, inget krav.`));
     if (supportFar) warnings.push('Närmaste stöd ligger mer än 3,5 ATR under kursen. Rekylen är spretig, och stop loss hamnar mitt i ingenmansland. Avstå hellre.');
@@ -216,7 +229,7 @@
     return {
       price, chg1d, chg1y, marketUp, rs3m, ma50, ma200, rsi: rsiNow, atr: atrNow, vol, mdd, beta: b, turnover, hi52, lo52,
       support: support ? support.p : null, resistance, stop, stopWhy, R, target, target2, rrToRes, hold, risk, checks, verdict, warnings, reportDays: dRep, exDivDays: dDiv, mode, setup: breakout ? 'utbrott' : 'rekyl',
-      position: { shares, value: shares * price * fx, maxLoss: shares * R * fx, riskKr, capped, test },
+      position: { shares, value: shares * price * fx, maxLoss: shares * R * fx + fees / 2, riskKr, capped, test, fees, grossGain, netGain },
       series: { t: d.t.slice(-252), c: c.slice(-252), m50: m50.slice(-252), m200: m200.slice(-252) },
       pivotOffset: off
     };
@@ -311,6 +324,8 @@
       const sup = Math.min(...lowWin.slice(-15));
       if (!brk && p - (sup - 0.25 * at) >= at && p - (sup - 0.25 * at) <= 3 * at) stop = sup - 0.25 * at;
       const Rk = p - stop;
+      const rg = (Math.max(...c.slice(i - 19, i + 1)) - Math.min(...c.slice(i - 19, i + 1))) / p;
+      const moveOk = (p + 2 * Rk) / p - 1 >= 0.04 && !(rg < 0.03 && at / p < 0.01);
       if (vr !== 'grund' && trend && (pull || brk)) {
         const liq = mean(c.slice(i - 59, i + 1).map((x, k) => x * d.v[i - 59 + k])) * (opts.fx || 1) >= P.liqMin * 1e6;
         const rsiOk = brk ? R[i] <= 80 : R[i] >= P.rsiLo && R[i] <= rsiHi;
@@ -334,7 +349,7 @@
         else if (P.half && base && soft === 1 && (pull || brk)) { ok = true; w = 0.5; }
         else ok = false;
       }
-      if (!ok || !(Rk > 0)) { i++; continue; }
+      if (!ok || !moveOk || !(Rk > 0)) { i++; continue; }
       const k = P.tgtR * Rk / at, tStop = Math.round(k * k * 1.5);
       const t1 = p + P.tgtR * Rk, t2 = p + (P.tgtR + 1) * Rk;
       let curStop = stop, half = false, hiClose = p, result = 0, j = i + 1, exitP = null, why = '';
