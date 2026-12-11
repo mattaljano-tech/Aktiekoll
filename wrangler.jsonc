@@ -19,6 +19,11 @@
   // Lagring för journal, bevakning, screener och skickade notiser
   "kv_namespaces": [{ "binding": "DB", "id": "abfed51b7a6d4f38b12be48a8fbc1224" }],
 
+  // AI-anropen till Gemini går via ett litet Durable Object som bor i Västeuropa.
+  // Schemalagda körningar kan annars hamna i t.ex. Hongkong, där Google inte svarar.
+  "durable_objects": { "bindings": [{ "name": "AIPROXY", "class_name": "AiProxy" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["AiProxy"] }],
+
   "vars": { "ALLOWED_ORIGINS": "*" }
   // Hemligheter läggs i Cloudflare under Settings -> Variables and secrets (typ Secret):
   //   SYNC_KEY   = lång slumpad nyckel (samma som du skriver in i appen)

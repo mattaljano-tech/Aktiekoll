@@ -350,7 +350,7 @@ async function intraday(env, force) {
     if (weekend) return { skipped: 'Helg' };
     // Heta teman (AI): på morgonen och efter stängning
     if (env.GEMINI_KEY && (now.mins < 9 * 60 || after) && Date.now() - (meta.hotAt || 0) > 8 * 3600e3) {
-      try { return await updateHotThemes(env); } catch (e) { await patchMeta(env, { hotAt: Date.now(), hotErr: e.message }); return { hotErr: e.message }; }
+      try { return await updateHotThemes(env); } catch (e) { await patchMeta(env, { hotAt: e.loc ? Date.now() - 7.5 * 3600e3 : Date.now(), hotErr: e.message }); return { hotErr: e.message }; }
     }
     // Börslistan uppdateras en gång i veckan, före kvällens skanning
     if (after && Date.now() - (U.fetchedAt || 0) > 6 * 86400e3 && Date.now() - (meta.univTry || 0) > 20 * 3600e3) {
@@ -671,7 +671,8 @@ const ROUTINE = /kallelse|årsstämma|bolagsstämma|valberedning|kommuniké frå
 async function fetchReleases(n = 40) {
   const lists = await Promise.all(PR_MARKETS.map(m => fetch(`https://api.news.eu.nasdaq.com/news/query.action?type=json&showAttachments=false&showCnsSpecific=true&showCompany=true&countResults=false&market=${encodeURIComponent(m)}&globalName=NordicAllMarkets&displayLanguage=sv&timeZone=CET&limit=${n}&start=0&dir=DESC`, { headers: { 'User-Agent': UA, Accept: 'application/json' } })
     .then(r => { NEWS_LOG['nasdaq:' + m] = r.status; return r.ok ? r.json() : null; }).then(j => (j && j.results && j.results.item) || []).catch(e => { NEWS_LOG['nasdaq:' + m] = 'fel: ' + e.message; return []; })));
-  return lists.flat().filter(x => x && x.disclosureId && x.headline).map(x => ({
+  const seenD = new Set();
+  return lists.flat().filter(x => x && x.disclosureId && x.headline && !seenD.has(x.disclosureId) && seenD.add(x.disclosureId)).map(x => ({
     did: x.disclosureId, id: 'pr' + x.disclosureId, title: x.headline, company: x.company || '',
     time: Date.parse(String(x.published || x.releaseTime || '').replace(' +0000', 'Z').replace(' ', 'T')) || Date.now(),
     link: (x.languages || []).includes('sv') ? String(x.messageUrl).replace(/lang=\w+/, 'lang=sv') : x.messageUrl
@@ -747,7 +748,7 @@ async function pressNews(env, comps, meta) {
     if (take.length) {
       const texts = await Promise.all(take.map(r => releaseText(r.link).then(t => r.source === 'Finwire' ? finwireBody(t, r.title) : t)));
       let dig = {}; meta.aiErr = null;
-      try { dig = await digestReleases(env, take.map((r, i) => ({ id: r.id, company: r.company, title: r.title, text: texts[i] || r.title }))); } catch (e) { dig = null; meta.aiErr = e.message; }
+      try { dig = await digestReleases(env, take.map((r, i) => ({ id: r.id, company: r.company, title: r.title, text: texts[i] || r.title }))); } catch (e) { dig = null; meta.aiErr = e.message; if (e.loc) return { items, seen: [...seen] }; } // platsfel: försök igen nästa körning
       for (const r of take) {
         const d = dig && dig[r.id];
         if (d && d.cat && d.cat.what) cats.push({ sym: r.symbol, company: r.company, what: String(d.cat.what).slice(0, 200), when: d.cat.when ? String(d.cat.when).slice(0, 10) : null, ifYes: String(d.cat.ifYes || '').slice(0, 250), ifNo: String(d.cat.ifNo || '').slice(0, 250), link: r.link, title: r.title, at: r.time });
@@ -941,4 +942,16 @@ async function evening(env, force) {
   const top = topCandidates(await env.DB.get('screen', 'json'), 8, maxPrice(state)).filter(x => !ownedE.has(x.sym)).slice(0, 3);
   if (top.length) { await notify(env, { title: 'Att titta på inför imorgon', msg: top.map(x => `• ${x.name} (${f2(x.price)}): ${x.reasons.join(', ')}`).join('\n'), prio: 2, tags: ['mag'], click: state.appUrl ? state.appUrl + '#idag' : undefined }); sent++; }
   return { scanned: symbols.length, greens: greens.length, warnings: warnings.length, sent };
+}
+
+
+/* ---------- AiProxy: vidarebefordrar anrop till Google från Västeuropa ---------- */
+export class AiProxy {
+  constructor(state, env) { this.state = state; this.env = env; }
+  async fetch(request) {
+    const { url, init } = await request.json();
+    if (!/^https:\/\/generativelanguage\.googleapis\.com\//.test(url)) return new Response('Bara Google AI', { status: 403 });
+    const r = await fetch(url, init);
+    return new Response(await r.text(), { status: r.status, headers: { 'Content-Type': r.headers.get('Content-Type') || 'application/json' } });
+  }
 }

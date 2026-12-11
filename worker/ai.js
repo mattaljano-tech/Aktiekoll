@@ -17,6 +17,12 @@ export const THEMES = [
 ];
 
 let MODEL = null;
+/* Alla anrop till Google går via AiProxy i Västeuropa (se worker.js), om den finns */
+async function gfetch(env, url, init) {
+  if (!env.AIPROXY) return fetch(url, init);
+  const stub = env.AIPROXY.get(env.AIPROXY.idFromName('eu-1'), { locationHint: 'weur' });
+  return stub.fetch('https://aiproxy/', { method: 'POST', body: JSON.stringify({ url, init }) });
+}
 async function pickModel(env) {
   if (env.GEMINI_MODEL) return env.GEMINI_MODEL;
   if (MODEL) return MODEL;
@@ -24,7 +30,7 @@ async function pickModel(env) {
   if (meta.name && Date.now() - meta.at < 7 * 86400e3) return (MODEL = meta.name);
   let name = 'gemini-2.5-flash';
   try {
-    const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { headers: { 'x-goog-api-key': env.GEMINI_KEY } });
+    const r = await gfetch(env, 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { headers: { 'x-goog-api-key': env.GEMINI_KEY } });
     const j = await r.json();
     const ver = n => { const m = n.match(/gemini-(\d+(?:\.\d+)?)/); return m ? +m[1] : 0; };
     const ok = (j.models || []).map(m => ({ n: m.name.replace(/^models\//, ''), g: m.supportedGenerationMethods || [] }))
@@ -40,11 +46,12 @@ async function pickModel(env) {
 export async function gemini(env, prompt, maxTokens = 4096) {
   if (!env.GEMINI_KEY) throw new Error('GEMINI_KEY saknas');
   const model = await pickModel(env);
-  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+  const r = await gfetch(env, `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_KEY },
     body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0.2, maxOutputTokens: maxTokens, responseMimeType: 'application/json' } })
   });
+  if (!r.ok && r.status === 400) { const t = await r.clone().text(); if (/location is not supported/i.test(t)) { const e = new Error('Google svarade inte från den här platsen (försöker igen nästa körning)'); e.loc = true; throw e; } }
   if (!r.ok) { if (r.status === 404) await env.DB.put('aiModel', JSON.stringify({ name: '', at: 0 })); throw new Error('Gemini svarade ' + r.status + ': ' + (await r.text()).slice(0, 160)); }
   const j = await r.json();
   const txt = ((((j.candidates || [])[0] || {}).content || {}).parts || []).map(p => p.text || '').join('');
