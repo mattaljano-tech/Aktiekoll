@@ -616,18 +616,47 @@
   }
 
   /* ---------- Utvecklingsrutan: följer du planen? ---------- */
+  /* ---------- Vad du har tjänat: ringen av affärer och kurvan ---------- */
+  let kpiPeriod = store.get('kpiPeriod', 'man');
+  const tradeKr = t => (t.exit - t.entry) * t.shares * (t.fx || 1);
   function kpiHtml() {
-    const j = store.get('journal', []), closed = j.filter(t => t.exit != null), open = j.length - closed.length;
-    const rs = closed.map(t => (t.exit - t.entry) / (t.entry - (t.stop0 ?? t.stop)));
-    const followed = rs.filter(r => r >= -1.15).length;
-    const pctF = closed.length ? followed / closed.length : 0;
-    const avgR = rs.length ? rs.reduce((s, x) => s + x, 0) / rs.length : null;
-    const C = 2 * Math.PI * 17;
-    return `<div class="kpi"><svg viewBox="0 0 42 42" aria-hidden="true"><circle cx="21" cy="21" r="17" fill="none" stroke="var(--line)" stroke-width="4"/><circle cx="21" cy="21" r="17" fill="none" stroke="var(--brandt)" stroke-width="4" stroke-linecap="round" stroke-dasharray="${(pctF * C).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 21 21)"/><text x="21" y="24" text-anchor="middle" font-size="9" font-weight="800" fill="currentColor" font-family="Plus Jakarta Sans,system-ui">${closed.length ? Math.round(pctF * 100) + '%' : '–'}</text></svg>
-      <div style="flex:1"><div class="small mut">Följt planen</div><div style="font-weight:600;font-size:16px">${closed.length ? `${followed} av ${closed.length} affärer` : 'Din första affär startar ringen'}</div>
-      <div class="s"><div><b class="num">${open}</b><span>öppna affärer</span></div><div><b class="num ${avgR == null ? '' : avgR >= 0 ? 'up' : 'dn'}">${avgR == null ? '–' : (avgR >= 0 ? '+' : '') + nf(avgR, 1) + 'R'}</b><span>snitt per affär</span></div></div></div></div>`;
+    const j = store.get('journal', []), px = store.get('lastPx', {});
+    const now = new Date(), from = kpiPeriod === 'man' ? new Date(now.getFullYear(), now.getMonth(), 1) : kpiPeriod === 'ar' ? new Date(now.getFullYear(), 0, 1) : new Date(2000, 0, 1);
+    const closed = j.filter(t => t.exit != null && t.closed && new Date(t.closed) >= from).sort((a, b) => a.closed.localeCompare(b.closed));
+    const open = j.filter(t => t.exit == null);
+    const kr = closed.map(tradeKr), tot = kr.reduce((a, x) => a + x, 0);
+    const openKr = open.reduce((a, t) => a + (px[t.symbol] ? (px[t.symbol] - t.entry) * t.shares * (t.fx || 1) : 0), 0), openKnown = open.some(t => px[t.symbol]);
+    const wins = kr.filter(x => x > 0).length, followed = closed.filter(t => (t.exit - t.entry) / (t.entry - (t.stop0 ?? t.stop)) >= -1.15).length;
+    const sign = v => (v >= 0 ? '+' : '−') + nf(Math.abs(Math.round(v)), 0) + ' kr';
+    const per = { man: now.toLocaleDateString('sv-SE', { month: 'long' }), ar: 'i år', allt: 'totalt' }[kpiPeriod];
+    // Ringen: en båge per stängd affär, lång för stora belopp, grön för vinst och röd för förlust
+    const R = 54, C = 2 * Math.PI * R, sum = kr.reduce((a, x) => a + Math.abs(x), 0) || 1, gap = kr.length > 1 ? 3 : 0;
+    let off = 0;
+    const arcs = kr.map(x => { const len = Math.max(2, Math.abs(x) / sum * C - gap); const a = `<circle cx="64" cy="64" r="${R}" fill="none" stroke="${x >= 0 ? 'var(--up)' : 'var(--dn)'}" stroke-width="11" stroke-dasharray="${len} ${C}" stroke-dashoffset="${-off}" transform="rotate(-90 64 64)"/>`; off += len + gap; return a; }).join('');
+    const ring = `<svg viewBox="0 0 128 128" class="ring" aria-label="Tjänat ${per}: ${sign(tot)}"><circle cx="64" cy="64" r="${R}" fill="none" stroke="var(--line)" stroke-width="11"/>${arcs}
+      <text x="64" y="${openKnown ? 64 : 70}" text-anchor="middle" class="rv ${tot > 0 ? 'up' : tot < 0 ? 'dn' : ''}">${closed.length ? sign(tot) : '0 kr'}</text>${openKnown ? `<text x="64" y="84" text-anchor="middle" class="ro">${sign(openKr)} öppet</text>` : ''}</svg>`;
+    // Kurvan: summan av stängda affärer över tid
+    let curve = '';
+    if (closed.length) {
+      const pts = [[from.getTime() < Date.parse(closed[0].closed) - 864e5 ? Math.max(from.getTime(), Date.parse(closed[0].closed) - 7 * 864e5) : Date.parse(closed[0].closed) - 864e5, 0]];
+      let acc = 0; closed.forEach((t, k) => { acc += kr[k]; pts.push([Date.parse(t.closed), acc, kr[k]]); });
+      const endT = Date.now(), t0 = pts[0][0], ys = pts.map(p => p[1]).concat(openKnown ? [acc + openKr] : []), lo = Math.min(0, ...ys), hi = Math.max(0, ...ys) || 1;
+      const X = t => 6 + (t - t0) / Math.max(1, endT - t0) * 308, Y = v => 104 - (v - lo) / ((hi - lo) || 1) * 92;
+      curve = `<svg viewBox="0 0 320 112" class="kcurve" preserveAspectRatio="none"><line x1="0" x2="320" y1="${Y(0)}" y2="${Y(0)}" stroke="var(--line)"/>
+        <path d="${pts.map((p, k) => `${k ? 'L' : 'M'}${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join('')}" fill="none" stroke="var(--brandt)" stroke-width="2.5" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+        ${openKnown ? `<path d="M${X(pts[pts.length - 1][0]).toFixed(1)},${Y(acc).toFixed(1)}L${X(endT).toFixed(1)},${Y(acc + openKr).toFixed(1)}" fill="none" stroke="var(--brandt)" stroke-width="2" stroke-dasharray="3 4" opacity=".6" vector-effect="non-scaling-stroke"/>` : ''}
+      </svg><div class="kdots">${pts.slice(1).map(p => `<i style="left:${(X(p[0]) / 320 * 100).toFixed(1)}%;top:${(Y(p[1]) / 112 * 100).toFixed(1)}%;background:${p[2] >= 0 ? 'var(--up)' : 'var(--dn)'}"></i>`).join('')}</div>`;
+    }
+    return `<div class="seg kseg">${[['man', 'Månaden'], ['ar', 'I år'], ['allt', 'Allt']].map(([k, l]) => `<button data-kp="${k}" aria-pressed="${k === kpiPeriod}">${l}</button>`).join('')}</div>
+      <div class="kpi">${ring}<div style="flex:1">
+        <div class="small mut">Tjänat ${per}</div>
+        <div style="font-weight:600;font-size:16px">${closed.length ? `${closed.length} ${closed.length === 1 ? 'stängd affär' : 'stängda affärer'}, ${wins} med vinst` : open.length ? 'Din första stängda affär fyller ringen' : 'Ingen affär än'}</div>
+        <div class="s"><div><b class="num">${open.length}</b><span>öppna</span></div><div><b class="num">${closed.length ? `${followed}/${closed.length}` : '–'}</b><span>följt planen</span></div></div>
+      </div></div>
+      ${curve ? `<div class="kcw">${curve}</div><div class="ticks small mut"><span>${new Date(Date.parse(closed[0].closed) - 864e5).toLocaleDateString('sv-SE', { day: 'numeric', month: 'short' })}</span><span>idag</span></div>` : ''}`;
   }
   function renderKpi() { const h = kpiHtml(); if ($('kpiCard')) $('kpiCard').innerHTML = h; if ($('kpiCard2')) $('kpiCard2').innerHTML = h; }
+  ['kpiCard', 'kpiCard2'].forEach(id => $(id) && $(id).addEventListener('click', e => { const b = e.target.closest('[data-kp]'); if (b) { kpiPeriod = b.dataset.kp; store.set('kpiPeriod', kpiPeriod); buzz(5); renderKpi(); } }));
   $('scanNow').addEventListener('click', async () => {
     if (!canSync()) { $('cCount').textContent = 'Spara synk-nyckeln under Inställningar först.'; return; }
     const b = $('scanNow'); b.disabled = true;
@@ -681,6 +710,7 @@
       const start = Date.parse(t.date + 'T00:00:00Z') / 1000 + 86400;
       const since = d.c.map((c, i) => [d.t[i], c]).filter(([tt, c]) => c != null && tt >= start).map(x => x[1]);
       const all = d.c.filter(c => c != null), price = all[all.length - 1];
+      { const px = store.get('lastPx', {}); if (px[t.symbol] !== price) { px[t.symbol] = price; store.set('lastPx', px); renderKpi(); } }
       const q = { price, highClose: Math.max(t.entry, price, ...since), days: since.length };
       const R0 = t.entry - (t.stop0 ?? t.stop), rNow = R0 > 0 ? (price - t.entry) / R0 : 0;
       const pnl = (price - t.entry) * t.shares * (t.fx || 1);
