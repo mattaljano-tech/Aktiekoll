@@ -618,6 +618,33 @@
   /* ---------- Utvecklingsrutan: följer du planen? ---------- */
   /* ---------- Vad du har tjänat: ringen av affärer och kurvan ---------- */
   let kpiPeriod = store.get('kpiPeriod', 'man');
+  // Daglig kurva: stängda affärer plus öppna affärers värde varje dag, räknat på dagens stängningskurs
+  let eq = { key: '', days: null, busy: false };
+  const dstr = ms => new Date(ms).toISOString().slice(0, 10);
+  async function buildEquity() {
+    const j = store.get('journal', []), key = JSON.stringify(j.map(t => [t.id, t.exit, t.closed, t.shares])) + dstr(Date.now());
+    if (eq.key === key || eq.busy || !j.length) return;
+    eq.busy = true;
+    try {
+      const charts = {};
+      for (const t of j) { if (!charts[t.symbol]) { try { charts[t.symbol] = await chart(t.symbol); } catch (e) { charts[t.symbol] = null; } } }
+      const closeOn = (sym, day) => { const d = charts[sym]; if (!d) return null; let v = null; for (let i = 0; i < d.t.length; i++) { if (dstr(d.t[i] * 1000) > day) break; if (d.c[i] != null) v = d.c[i]; } return v; };
+      const first = j.map(t => t.date).sort()[0], ref = Object.values(charts).find(Boolean);
+      let dayList = ref ? ref.t.map(x => dstr(x * 1000)).filter(dd => dd >= first) : [];
+      const today = dstr(Date.now()); if (!dayList.includes(today)) dayList.push(today);
+      dayList = [...new Set(dayList)].sort();
+      const days = dayList.map(day => {
+        let real = 0, open = 0, ev = [];
+        for (const t of j) {
+          if (t.exit != null && t.closed && t.closed <= day) { real += tradeKr(t); if (t.closed === day) ev.push({ n: t.name, kr: tradeKr(t) }); }
+          else if (t.date <= day) { const c = day === today && store.get('lastPx', {})[t.symbol] || closeOn(t.symbol, day); if (c != null) open += (c - t.entry) * t.shares * (t.fx || 1); if (t.date === day) ev.push({ n: t.name, buy: true }); }
+        }
+        return { day, real, open, v: real + open, ev };
+      });
+      eq = { key, days, busy: false };
+      renderKpi();
+    } catch (e) { eq.busy = false; }
+  }
   const tradeKr = t => (t.exit - t.entry) * t.shares * (t.fx || 1);
   function kpiHtml(compact) {
     const j = store.get('journal', []), px = store.get('lastPx', {});
@@ -635,24 +662,41 @@
     const arcs = kr.map(x => { const len = Math.max(2, Math.abs(x) / sum * C - gap); const a = `<circle cx="64" cy="64" r="${R}" fill="none" stroke="${x >= 0 ? 'var(--up)' : 'var(--dn)'}" stroke-width="11" stroke-dasharray="${len} ${C}" stroke-dashoffset="${-off}" transform="rotate(-90 64 64)"/>`; off += len + gap; return a; }).join('');
     const ring = `<svg viewBox="0 0 128 128" class="ring" aria-label="Tjänat ${per}: ${sign(tot)}"><circle cx="64" cy="64" r="${R}" fill="none" stroke="var(--line)" stroke-width="11"/>${arcs}
       <text x="64" y="${openKnown ? 64 : 70}" text-anchor="middle" class="rv ${tot > 0 ? 'up' : tot < 0 ? 'dn' : ''}">${closed.length ? sign(tot) : '0 kr'}</text>${openKnown ? `<text x="64" y="84" text-anchor="middle" class="ro">${sign(openKr)} öppet</text>` : ''}</svg>`;
-    // Kurvan: summan av stängda affärer över tid
+    // Kurvan: värdet dag för dag (stängda + öppna), med nollinje, axlar och prickar för köp och sälj
     let curve = '';
-    if (closed.length) {
-      const pts = [[from.getTime() < Date.parse(closed[0].closed) - 864e5 ? Math.max(from.getTime(), Date.parse(closed[0].closed) - 7 * 864e5) : Date.parse(closed[0].closed) - 864e5, 0]];
-      let acc = 0; closed.forEach((t, k) => { acc += kr[k]; pts.push([Date.parse(t.closed), acc, kr[k]]); });
-      const endT = Date.now(), t0 = pts[0][0], ys = pts.map(p => p[1]).concat(openKnown ? [acc + openKr] : []), lo = Math.min(0, ...ys), hi = Math.max(0, ...ys) || 1;
-      const X = t => 6 + (t - t0) / Math.max(1, endT - t0) * 308, Y = v => 104 - (v - lo) / ((hi - lo) || 1) * 92;
-      curve = `<svg viewBox="0 0 320 112" class="kcurve" preserveAspectRatio="none"><line x1="0" x2="320" y1="${Y(0)}" y2="${Y(0)}" stroke="var(--line)"/>
-        <path d="${pts.map((p, k) => `${k ? 'L' : 'M'}${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join('')}" fill="none" stroke="var(--brandt)" stroke-width="2.5" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
-        ${openKnown ? `<path d="M${X(pts[pts.length - 1][0]).toFixed(1)},${Y(acc).toFixed(1)}L${X(endT).toFixed(1)},${Y(acc + openKr).toFixed(1)}" fill="none" stroke="var(--brandt)" stroke-width="2" stroke-dasharray="3 4" opacity=".6" vector-effect="non-scaling-stroke"/>` : ''}
-      </svg><div class="kdots">${pts.slice(1).map(p => `<i style="left:${(X(p[0]) / 320 * 100).toFixed(1)}%;top:${(Y(p[1]) / 112 * 100).toFixed(1)}%;background:${p[2] >= 0 ? 'var(--up)' : 'var(--dn)'}"></i>`).join('')}</div>`;
-    }
+    const fromStr = dstr(from.getTime()), dd = (eq.days || []).filter(x => x.day >= fromStr);
+    buildEquity();
+    if (dd.length >= 2) {
+      const base = (eq.days.filter(x => x.day < fromStr).pop() || { v: 0 }).v, ser = dd.map(x => ({ ...x, p: x.v - base }));
+      const W = 320, H = 150, L = 46, Rr = 6, T = 10, B = 22, ys = ser.map(x => x.p), lo = Math.min(0, ...ys), hi = Math.max(0, ...ys);
+      const pad = (hi - lo) * 0.1 || 10, y0 = lo - pad, y1 = hi + pad;
+      const X = k => L + k / (ser.length - 1) * (W - L - Rr), Y = v => T + (1 - (v - y0) / (y1 - y0)) * (H - T - B);
+      const raw = (y1 - y0) / 4, mag = Math.pow(10, Math.floor(Math.log10(raw || 1))), step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(st => st >= raw) || mag * 10, gl = [];
+      for (let g = Math.ceil(y0 / step) * step; g <= y1; g += step) gl.push(Math.round(g) || 0);
+      if (!gl.includes(0)) gl.push(0);
+      const line = ser.map((x, q) => `${q ? 'L' : 'M'}${X(q).toFixed(1)},${Y(x.p).toFixed(1)}`).join('');
+      const area = `${line}L${X(ser.length - 1).toFixed(1)},${Y(0).toFixed(1)}L${X(0).toFixed(1)},${Y(0).toFixed(1)}Z`;
+      const fmtD = d => new Date(d + 'T12:00:00').toLocaleDateString('sv-SE', { day: 'numeric', month: 'short' });
+      const marks = ser.map((x, q) => x.ev.map(e => e.buy ? `<circle cx="${X(q).toFixed(1)}" cy="${Y(x.p).toFixed(1)}" r="3.5" fill="var(--bg)" stroke="var(--brandt)" stroke-width="1.5"/>` : `<circle cx="${X(q).toFixed(1)}" cy="${Y(x.p).toFixed(1)}" r="4.5" fill="${e.kr >= 0 ? 'var(--up)' : 'var(--dn)'}" stroke="var(--bg)" stroke-width="1.5"/>`).join('')).join('');
+      curve = `<svg viewBox="0 0 ${W} ${H}" class="kcurve" data-n="${ser.length}">
+        <defs><clipPath id="kAbove"><rect x="0" y="0" width="${W}" height="${Y(0)}"/></clipPath><clipPath id="kBelow"><rect x="0" y="${Y(0)}" width="${W}" height="${H}"/></clipPath></defs>
+        ${gl.map(g => `<line x1="${L}" x2="${W - Rr}" y1="${Y(g).toFixed(1)}" y2="${Y(g).toFixed(1)}" stroke="var(--line)" ${g === 0 ? '' : 'stroke-dasharray="2 4"'}/><text x="${L - 6}" y="${(Y(g) + 4).toFixed(1)}" text-anchor="end" class="kax">${g > 0 ? '+' : ''}${nf(g, 0)}</text>`).join('')}
+        <path d="${area}" fill="var(--up)" opacity=".14" clip-path="url(#kAbove)"/><path d="${area}" fill="var(--dn)" opacity=".14" clip-path="url(#kBelow)"/>
+        <path d="${line}" fill="none" stroke="var(--brandt)" stroke-width="2" stroke-linejoin="round"/>
+        ${marks}
+        <circle cx="${X(ser.length - 1).toFixed(1)}" cy="${Y(ser[ser.length - 1].p).toFixed(1)}" r="5" fill="var(--brandt)"/>
+        <text x="${L}" y="${H - 6}" class="kax">${fmtD(ser[0].day)}</text><text x="${((L + W - Rr) / 2).toFixed(0)}" y="${H - 6}" text-anchor="middle" class="kax">${fmtD(ser[Math.floor(ser.length / 2)].day)}</text><text x="${W - Rr}" y="${H - 6}" text-anchor="end" class="kax">idag</text>
+        <line class="kx" x1="0" x2="0" y1="${T}" y2="${H - B}" stroke="var(--mut)" stroke-dasharray="3 3" visibility="hidden"/>
+      </svg><div class="ktip" hidden></div>`;
+      kSer = ser; kGeo = { L, Rr, W, n: ser.length };
+    } else if (closed.length || open.length) curve = eq.busy || !eq.days ? '<p class="small mut">Ritar kurvan …</p>' : '';
     if (compact) {
       // Kompakt rad för Idag: liten ring, summan och en minikurva. Tryck för att se allt.
       const r2 = 20, c2 = 2 * Math.PI * r2; let o2 = 0;
       const a2 = kr.map(x => { const len = Math.max(1.5, Math.abs(x) / sum * c2 - (kr.length > 1 ? 2 : 0)); const a = `<circle cx="24" cy="24" r="${r2}" fill="none" stroke="${x >= 0 ? 'var(--up)' : 'var(--dn)'}" stroke-width="6" stroke-dasharray="${len} ${c2}" stroke-dashoffset="${-o2}" transform="rotate(-90 24 24)"/>`; o2 += len + (kr.length > 1 ? 2 : 0); return a; }).join('');
       let spark = '';
-      if (kr.length) { let acc2 = 0; const ys = [0, ...kr.map(x => acc2 += x)], lo = Math.min(...ys), hi = Math.max(...ys); spark = `<svg viewBox="0 0 80 28" class="kspark" preserveAspectRatio="none"><path d="${ys.map((v, k) => `${k ? 'L' : 'M'}${(k / (ys.length - 1) * 78 + 1).toFixed(1)},${(26 - (v - lo) / ((hi - lo) || 1) * 24).toFixed(1)}`).join('')}" fill="none" stroke="var(--brandt)" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`; }
+      const dser = (eq.days || []).filter(x => x.day >= dstr(from.getTime()));
+      if (dser.length >= 2 || kr.length) { let acc2 = 0; const b0 = dser.length >= 2 ? (eq.days.filter(x => x.day < dstr(from.getTime())).pop() || { v: 0 }).v : 0; const ys = dser.length >= 2 ? dser.map(x => x.v - b0) : [0, ...kr.map(x => acc2 += x)], lo = Math.min(...ys), hi = Math.max(...ys); spark = `<svg viewBox="0 0 80 28" class="kspark" preserveAspectRatio="none"><path d="${ys.map((v, k) => `${k ? 'L' : 'M'}${(k / (ys.length - 1) * 78 + 1).toFixed(1)},${(26 - (v - lo) / ((hi - lo) || 1) * 24).toFixed(1)}`).join('')}" fill="none" stroke="var(--brandt)" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`; }
       return `<button class="kmini" data-kx="1" aria-label="Visa mer om vad du tjänat">
         <svg viewBox="0 0 48 48" class="mring"><circle cx="24" cy="24" r="${r2}" fill="none" stroke="var(--line)" stroke-width="6"/>${a2}</svg>
         <span class="kt"><span class="small mut">Tjänat ${per}</span><b class="num ${tot > 0 ? 'up' : tot < 0 ? 'dn' : ''}">${closed.length ? sign(tot) : '0 kr'}</b><span class="small mut">${closed.length ? `${closed.length} ${closed.length === 1 ? 'affär' : 'affärer'}` : 'Inga stängda än'}${openKnown ? ` · ${sign(openKr)} öppet` : open.length ? ` · ${open.length} öppen` : ''}</span></span>
@@ -664,10 +708,22 @@
         <div style="font-weight:600;font-size:16px">${closed.length ? `${closed.length} ${closed.length === 1 ? 'stängd affär' : 'stängda affärer'}, ${wins} med vinst` : open.length ? 'Din första stängda affär fyller ringen' : 'Ingen affär än'}</div>
         <div class="s"><div><b class="num">${open.length}</b><span>öppna</span></div><div><b class="num">${closed.length ? `${followed}/${closed.length}` : '–'}</b><span>följt planen</span></div></div>
       </div></div>
-      ${curve ? `<div class="kcw">${curve}</div><div class="ticks small mut"><span>${new Date(Date.parse(closed[0].closed) - 864e5).toLocaleDateString('sv-SE', { day: 'numeric', month: 'short' })}</span><span>idag</span></div>` : ''}`;
+      ${curve ? `<div class="kcw">${curve}</div><div class="klegend small mut"><span><i style="background:var(--up)"></i>sålt med vinst</span><span><i style="background:var(--dn)"></i>sålt med förlust</span><span><i class="o"></i>köpt</span></div>` : ''}`;
   }
-  let kpiOpen = false;
+  let kpiOpen = false, kSer = null, kGeo = null;
+  function kpiTip(e) {
+    const svg = e.target.closest('.kcurve'); if (!svg || !kSer) return;
+    const box = svg.getBoundingClientRect(), xv = (e.clientX - box.left) / box.width * kGeo.W;
+    const q = Math.max(0, Math.min(kGeo.n - 1, Math.round((xv - kGeo.L) / (kGeo.W - kGeo.L - kGeo.Rr) * (kGeo.n - 1)))), x = kSer[q];
+    const px = kGeo.L + q / (kGeo.n - 1) * (kGeo.W - kGeo.L - kGeo.Rr);
+    const ln = svg.querySelector('.kx'); ln.setAttribute('x1', px); ln.setAttribute('x2', px); ln.setAttribute('visibility', 'visible');
+    const tip = svg.parentNode.querySelector('.ktip'); tip.hidden = false;
+    const sg = v => (v >= 0 ? '+' : '−') + nf(Math.abs(Math.round(v)), 0) + ' kr';
+    tip.innerHTML = `<b>${new Date(x.day + 'T12:00:00').toLocaleDateString('sv-SE', { weekday: 'short', day: 'numeric', month: 'short' })}: <span class="${x.p >= 0 ? 'up' : 'dn'}">${sg(x.p)}</span></b>${x.open ? `<span>varav öppet ${sg(x.open)}</span>` : ''}${x.ev.map(ev => `<span>${ev.buy ? 'Köpte' : 'Sålde'} ${esc(ev.n.replace(/ \(publ\)| AB$/g, ''))}${ev.buy ? '' : ' ' + sg(ev.kr)}</span>`).join('')}`;
+    tip.style.left = Math.min(box.width - 160, Math.max(0, px / kGeo.W * box.width - 80)) + 'px';
+  }
   function renderKpi() { if ($('kpiCard')) $('kpiCard').innerHTML = kpiHtml(kpiOpen ? false : true); if ($('kpiCard2')) $('kpiCard2').innerHTML = kpiHtml(); }
+  ['kpiCard', 'kpiCard2'].forEach(id => { if (!$(id)) return; $(id).addEventListener('pointermove', kpiTip); $(id).addEventListener('pointerdown', kpiTip); });
   ['kpiCard', 'kpiCard2'].forEach(id => $(id) && $(id).addEventListener('click', e => { const x = e.target.closest('[data-kx]'); if (x) { kpiOpen = x.dataset.kx === '1'; buzz(5); renderKpi(); return; } const b = e.target.closest('[data-kp]'); if (b) { kpiPeriod = b.dataset.kp; store.set('kpiPeriod', kpiPeriod); buzz(5); renderKpi(); } }));
   $('scanNow').addEventListener('click', async () => {
     if (!canSync()) { $('cCount').textContent = 'Spara synk-nyckeln under Inställningar först.'; return; }
