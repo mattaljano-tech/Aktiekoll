@@ -619,7 +619,7 @@
   /* ---------- Vad du har tjänat: ringen av affärer och kurvan ---------- */
   let kpiPeriod = store.get('kpiPeriod', 'man');
   const tradeKr = t => (t.exit - t.entry) * t.shares * (t.fx || 1);
-  function kpiHtml() {
+  function kpiHtml(compact) {
     const j = store.get('journal', []), px = store.get('lastPx', {});
     const now = new Date(), from = kpiPeriod === 'man' ? new Date(now.getFullYear(), now.getMonth(), 1) : kpiPeriod === 'ar' ? new Date(now.getFullYear(), 0, 1) : new Date(2000, 0, 1);
     const closed = j.filter(t => t.exit != null && t.closed && new Date(t.closed) >= from).sort((a, b) => a.closed.localeCompare(b.closed));
@@ -647,7 +647,18 @@
         ${openKnown ? `<path d="M${X(pts[pts.length - 1][0]).toFixed(1)},${Y(acc).toFixed(1)}L${X(endT).toFixed(1)},${Y(acc + openKr).toFixed(1)}" fill="none" stroke="var(--brandt)" stroke-width="2" stroke-dasharray="3 4" opacity=".6" vector-effect="non-scaling-stroke"/>` : ''}
       </svg><div class="kdots">${pts.slice(1).map(p => `<i style="left:${(X(p[0]) / 320 * 100).toFixed(1)}%;top:${(Y(p[1]) / 112 * 100).toFixed(1)}%;background:${p[2] >= 0 ? 'var(--up)' : 'var(--dn)'}"></i>`).join('')}</div>`;
     }
-    return `<div class="seg kseg">${[['man', 'Månaden'], ['ar', 'I år'], ['allt', 'Allt']].map(([k, l]) => `<button data-kp="${k}" aria-pressed="${k === kpiPeriod}">${l}</button>`).join('')}</div>
+    if (compact) {
+      // Kompakt rad för Idag: liten ring, summan och en minikurva. Tryck för att se allt.
+      const r2 = 20, c2 = 2 * Math.PI * r2; let o2 = 0;
+      const a2 = kr.map(x => { const len = Math.max(1.5, Math.abs(x) / sum * c2 - (kr.length > 1 ? 2 : 0)); const a = `<circle cx="24" cy="24" r="${r2}" fill="none" stroke="${x >= 0 ? 'var(--up)' : 'var(--dn)'}" stroke-width="6" stroke-dasharray="${len} ${c2}" stroke-dashoffset="${-o2}" transform="rotate(-90 24 24)"/>`; o2 += len + (kr.length > 1 ? 2 : 0); return a; }).join('');
+      let spark = '';
+      if (kr.length) { let acc2 = 0; const ys = [0, ...kr.map(x => acc2 += x)], lo = Math.min(...ys), hi = Math.max(...ys); spark = `<svg viewBox="0 0 80 28" class="kspark" preserveAspectRatio="none"><path d="${ys.map((v, k) => `${k ? 'L' : 'M'}${(k / (ys.length - 1) * 78 + 1).toFixed(1)},${(26 - (v - lo) / ((hi - lo) || 1) * 24).toFixed(1)}`).join('')}" fill="none" stroke="var(--brandt)" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`; }
+      return `<button class="kmini" data-kx="1" aria-label="Visa mer om vad du tjänat">
+        <svg viewBox="0 0 48 48" class="mring"><circle cx="24" cy="24" r="${r2}" fill="none" stroke="var(--line)" stroke-width="6"/>${a2}</svg>
+        <span class="kt"><span class="small mut">Tjänat ${per}</span><b class="num ${tot > 0 ? 'up' : tot < 0 ? 'dn' : ''}">${closed.length ? sign(tot) : '0 kr'}</b><span class="small mut">${closed.length ? `${closed.length} ${closed.length === 1 ? 'affär' : 'affärer'}` : 'Inga stängda än'}${openKnown ? ` · ${sign(openKr)} öppet` : open.length ? ` · ${open.length} öppen` : ''}</span></span>
+        ${spark}<svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 6 6 6-6 6"/></svg></button>`;
+    }
+    return `${compact === false ? '<button class="linkbtn" data-kx="0" style="float:right;margin-top:-4px">Visa mindre</button>' : ''}<div class="seg kseg">${[['man', 'Månaden'], ['ar', 'I år'], ['allt', 'Allt']].map(([k, l]) => `<button data-kp="${k}" aria-pressed="${k === kpiPeriod}">${l}</button>`).join('')}</div>
       <div class="kpi">${ring}<div style="flex:1">
         <div class="small mut">Tjänat ${per}</div>
         <div style="font-weight:600;font-size:16px">${closed.length ? `${closed.length} ${closed.length === 1 ? 'stängd affär' : 'stängda affärer'}, ${wins} med vinst` : open.length ? 'Din första stängda affär fyller ringen' : 'Ingen affär än'}</div>
@@ -655,8 +666,9 @@
       </div></div>
       ${curve ? `<div class="kcw">${curve}</div><div class="ticks small mut"><span>${new Date(Date.parse(closed[0].closed) - 864e5).toLocaleDateString('sv-SE', { day: 'numeric', month: 'short' })}</span><span>idag</span></div>` : ''}`;
   }
-  function renderKpi() { const h = kpiHtml(); if ($('kpiCard')) $('kpiCard').innerHTML = h; if ($('kpiCard2')) $('kpiCard2').innerHTML = h; }
-  ['kpiCard', 'kpiCard2'].forEach(id => $(id) && $(id).addEventListener('click', e => { const b = e.target.closest('[data-kp]'); if (b) { kpiPeriod = b.dataset.kp; store.set('kpiPeriod', kpiPeriod); buzz(5); renderKpi(); } }));
+  let kpiOpen = false;
+  function renderKpi() { if ($('kpiCard')) $('kpiCard').innerHTML = kpiHtml(kpiOpen ? false : true); if ($('kpiCard2')) $('kpiCard2').innerHTML = kpiHtml(); }
+  ['kpiCard', 'kpiCard2'].forEach(id => $(id) && $(id).addEventListener('click', e => { const x = e.target.closest('[data-kx]'); if (x) { kpiOpen = x.dataset.kx === '1'; buzz(5); renderKpi(); return; } const b = e.target.closest('[data-kp]'); if (b) { kpiPeriod = b.dataset.kp; store.set('kpiPeriod', kpiPeriod); buzz(5); renderKpi(); } }));
   $('scanNow').addEventListener('click', async () => {
     if (!canSync()) { $('cCount').textContent = 'Spara synk-nyckeln under Inställningar först.'; return; }
     const b = $('scanNow'); b.disabled = true;
